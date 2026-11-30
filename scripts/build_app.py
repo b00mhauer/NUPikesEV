@@ -235,6 +235,31 @@ section{margin-bottom:12px;}
   paint-order:stroke fill;stroke:var(--surface-1);stroke-width:1.7px;
   stroke-linejoin:round;}
 .bub .em{text-anchor:middle;dominant-baseline:central;cursor:default;}
+.cgtbl{width:100%;}
+.cgtbl th{font-size:var(--fs-tiny);color:var(--text-muted);font-weight:400;
+  text-align:left;padding:3px 6px;}
+.cgtbl th.pt-num,.cgtbl td.pt-num{text-align:right;}
+.cgtbl td{padding:4px 6px;border-top:1px solid var(--grid);
+  font-variant-numeric:tabular-nums;}
+.cgtbl .who{white-space:nowrap;}
+.cgtbl .who .e{margin-right:5px;}
+.cgtbl .who b{color:var(--text-primary);font-weight:600;}
+.cgtbl .rec{color:var(--text-primary);white-space:nowrap;}
+.cgtbl .none{color:var(--text-muted);font-size:var(--fs-tiny);}
+.cgtbl .all{color:var(--text-muted);white-space:nowrap;}
+.cgtbl .share{width:3.2em;}
+.cg.win .share{color:var(--up);} .cg.lose .share{color:var(--down);}
+.cgtbl .cgbar{width:42%;line-height:0;}
+/* `cgbar`, not `bar`: the Shame plaque already owns `.bar` and its flex rules
+   were landing on this table cell, which is what put an 8px hole in the middle
+   of every 1-1 split and then collapsed the fills to nothing. Flex on the inner
+   wrapper gives the 2px separator stacked fills want, and no inline gaps. */
+.cgtbl .cgbar .bw{display:flex;align-items:center;gap:2px;}
+.cgtbl .cgbar .bw span{height:9px;}
+.cgtbl .cgbar .w{background:var(--up);}
+.cgtbl .cgbar .l{background:var(--down);}
+.cgtbl .cgbar .tt{background:var(--text-muted);}
+@media (max-width:520px){.cgtbl .all,.cgtbl th:last-child{display:none;}}
 .bub .zone{fill:var(--text-muted);font-size:6px;fill-opacity:.65;}
 .bubkey{display:flex;flex-wrap:wrap;gap:4px 14px;padding:4px 2px 0;
   font-size:var(--fs-tiny);color:var(--text-muted);}
@@ -404,6 +429,11 @@ BODY = """
    <span>bubble size = wins</span>
   </div>
   <details class="agree-tbl"><summary>table</summary><div id="bubtbl"></div></details>
+ </section>
+
+ <section class="pt-panel" id="closepanel" hidden>
+  <header>Close games<span class="sub" id="closesub"></span></header>
+  <div id="close"></div>
  </section>
 
  <section class="pt-panel" id="crowspanel" hidden>
@@ -812,6 +842,7 @@ function paint(){
   el("gradegrid").innerHTML = gradeGrid(params.teams);
   renderBench(params);
   renderBub(params);
+  renderClose(params);
   renderChats(params);
   renderPath(result, params);
   renderFirst(result);
@@ -1758,6 +1789,111 @@ function renderBub(params){
   el("bubpanel").hidden = false;
 }
 
+/* ---- close games ----------------------------------------------------------
+   A one-score fantasy week is close to a coin flip -- neither manager controls
+   which of nine players happens to clear his projection by two points on the
+   Sunday -- so a record built out of them is the least repeatable thing on this
+   page. That is the whole reason to break it out: a team well over .500 in coin
+   flips has been paid for variance, and the page should say so rather than file
+   it under strength.
+
+   Three thresholds because there is no natural one. Under five is a single
+   score; under ten is still a drive. The toggle exists so nobody has to take
+   the author's word for where the line sits -- if a team's story survives at
+   only one setting, it was never a story. */
+var CLOSE_BANDS = [5, 7, 10];
+var closeBand = 7;
+
+function closeRows(params, band){
+  var ab = {}, rows = {}, out = [];
+  (params.teams || []).forEach(function(t){ ab[t.team_id] = t; });
+  var emo = {}, own = (COMMISH && COMMISH.owners) || {};
+  for(var e in own){
+    var sur = String(own[e]).toLowerCase();
+    (params.teams || []).forEach(function(t){
+      if(String(t.owner || "").toLowerCase().indexOf(sur) >= 0) emo[t.team_id] = e;
+    });
+  }
+  (params.weeks || []).forEach(function(wk){
+    if(wk.state !== "final") return;
+    (wk.matchups || []).forEach(function(m){
+      var margin = Math.abs(m.home_points - m.away_points);
+      [[m.home, m.home_points, m.away_points],
+       [m.away, m.away_points, m.home_points]].forEach(function(sd){
+        var r = rows[sd[0]] || (rows[sd[0]] = {id: sd[0], w: 0, l: 0, t: 0,
+                                               aw: 0, al: 0, at: 0});
+        if(sd[1] > sd[2]) r.aw += 1; else if(sd[1] < sd[2]) r.al += 1; else r.at += 1;
+        if(margin >= band) return;
+        if(sd[1] > sd[2]) r.w += 1; else if(sd[1] < sd[2]) r.l += 1; else r.t += 1;
+      });
+    });
+  });
+  for(var k in rows){
+    var r = rows[k], t = ab[r.id];
+    if(!t) continue;
+    var n = r.w + r.l + r.t;
+    out.push({abbrev: t.abbrev, emoji: emo[r.id] || "", name: t.name,
+              team_id: t.team_id, w: r.w, l: r.l, t: r.t, n: n,
+              aw: r.aw, al: r.al, at: r.at,
+              rate: n ? (r.w + 0.5 * r.t) / n : null});
+  }
+  /* Most coin flips won first; a team with none of them sorts last rather than
+     sharing the top with an unbeaten 1-0. */
+  out.sort(function(a, b){
+    if(!a.n !== !b.n) return a.n ? -1 : 1;
+    if(b.rate !== a.rate) return (b.rate || 0) - (a.rate || 0);
+    return b.n - a.n;
+  });
+  return out;
+}
+
+function closeChart(rows, band){
+  var most = Math.max.apply(null, rows.map(function(r){ return r.n; })) || 1;
+  var body = rows.map(function(r){
+    var rec = r.w + "-" + r.l + (r.t ? "-" + r.t : "");
+    var all = r.aw + "-" + r.al + (r.at ? "-" + r.at : "");
+    var cls = r.n === 0 ? "even"
+            : (r.rate > 0.5 ? "win" : (r.rate < 0.5 ? "lose" : "even"));
+    /* The bar is how MANY of his games were coin flips, split win then loss.
+       The record alone cannot tell 1-0 from 5-0, and those are different
+       seasons: one is noise, the other is most of a playoff place. */
+    var wpc = 100 * r.w / most, lpc = 100 * r.l / most, tpc = 100 * r.t / most;
+    return '<tr class="cg ' + cls + '"><td class="who">' +
+      (r.emoji ? '<span class="e">' + r.emoji + '</span>' : "") +
+      '<b>' + esc(r.abbrev) + '</b></td>' +
+      '<td class="pt-num rec">' +
+        (r.n ? rec : '<span class="none">none</span>') + '</td>' +
+      '<td class="cgbar"><span class="bw">' + [[wpc, "w"], [tpc, "tt"], [lpc, "l"]]
+        .filter(function(sg){ return sg[0] > 0; })
+        .map(function(sg){
+          return '<span class="' + sg[1] + '" style="width:' +
+                 sg[0].toFixed(1) + '%"></span>';
+        }).join("") + '</span></td>' +
+      '<td class="pt-num share">' +
+        (r.n ? Math.round(100 * r.rate) + "%" : "\u2014") + '</td>' +
+      '<td class="pt-num all">' + all + '</td></tr>';
+  }).join("");
+  var btns = '<div class="rng">' + CLOSE_BANDS.map(function(bd){
+    return '<button type="button" class="rb cb' + (bd === band ? " on" : "") +
+      '" data-band="' + bd + '">under ' + bd + "</button>";
+  }).join("") + "</div>";
+  return btns + '<table class="pt-table cgtbl"><thead><tr><th>team</th>' +
+    '<th class="pt-num">close</th><th>games</th>' +
+    '<th class="pt-num">win%</th><th class="pt-num">overall</th></tr></thead>' +
+    '<tbody>' + body + '</tbody></table>';
+}
+
+function renderClose(params){
+  var rows = closeRows(params, closeBand);
+  if(!rows.length) return;
+  var played = rows.reduce(function(a, r){ return a + r.n; }, 0) / 2;
+  var weeks = rows[0].aw + rows[0].al + rows[0].at;
+  el("close").innerHTML = closeChart(rows, closeBand);
+  el("closesub").textContent = played + " of " + (weeks * 6) +
+    " games decided by under " + closeBand;
+  el("closepanel").hidden = false;
+}
+
 function renderAgree(result){
   var d = agreeRows(result, COMMISH);
   if(!d) return;
@@ -2115,6 +2251,15 @@ el("movers").onclick = function(e){
   if(!b || !result) return;
   moverRange = b.dataset.mrange;
   paintMovers(result.teams.slice().sort(function(x, y){ return y.ev_usd - x.ev_usd; }));
+};
+
+/* Same delegated-handler trick as Movers: the buttons are redrawn on every
+   repaint, so the listener has to live on the container that outlives them. */
+el("close").onclick = function(e){
+  var b = e.target.closest ? e.target.closest(".cb") : null;
+  if(!b || !params) return;
+  closeBand = Number(b.dataset.band);
+  renderClose(params);
 };
 
 el("refresh").onclick = function(){ refresh(); };
