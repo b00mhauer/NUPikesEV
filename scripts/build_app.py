@@ -206,11 +206,11 @@ section{margin-bottom:12px;}
 .bench .who b{color:var(--text-primary);font-weight:600;}
 .bench-note{color:var(--text-muted);font-size:var(--fs-tiny);padding:6px 2px 0;
   line-height:1.5;}
-.agree{width:100%;height:auto;display:block;}
-.agree .ref{stroke:var(--grid);stroke-width:1;stroke-dasharray:3 3;}
-.agree .gl{stroke:var(--grid);stroke-width:.5;}
-.agree .ax{fill:var(--text-muted);font-size:7px;}
-.agree .axl{fill:var(--text-secondary);font-size:7.5px;}
+.agree,.bub{width:100%;height:auto;display:block;}
+.agree .ref,.bub .ref{stroke:var(--grid);stroke-width:1;stroke-dasharray:3 3;}
+.agree .gl,.bub .gl{stroke:var(--grid);stroke-width:.5;}
+.agree .ax,.bub .ax{fill:var(--text-muted);font-size:7px;}
+.agree .axl,.bub .axl{fill:var(--text-secondary);font-size:7.5px;}
 .agree .em{font-size:12px;text-anchor:middle;dominant-baseline:central;
   cursor:default;}
 .agree g:hover .em{font-size:14px;}
@@ -222,6 +222,25 @@ section{margin-bottom:12px;}
   font-variant-numeric:tabular-nums;}
 .agree-tbl th{color:var(--text-muted);font-weight:400;font-size:var(--fs-tiny);}
 .agree-tbl td:first-child,.agree-tbl th:first-child{text-align:left;}
+.bub .dot{stroke-width:1.2;fill-opacity:.26;cursor:default;}
+.bub .dot.win{fill:var(--up);stroke:var(--up);}
+.bub .dot.lose{fill:var(--down);stroke:var(--down);}
+.bub .dot.even{fill:var(--text-muted);stroke:var(--text-muted);}
+.bub g:hover .dot{fill-opacity:.5;}
+.bub .tag{fill:var(--text-primary);font-size:5.4px;text-anchor:middle;
+  dominant-baseline:central;cursor:default;font-weight:600;
+  /* twelve teams inside a four-point cluster: a tag will land on somebody
+     else's bubble no matter how it is nudged, so give every one a halo of the
+     panel's own ground and let it read over whatever it crosses. */
+  paint-order:stroke fill;stroke:var(--surface-1);stroke-width:1.7px;
+  stroke-linejoin:round;}
+.bub .zone{fill:var(--text-muted);font-size:6px;fill-opacity:.65;}
+.bubkey{display:flex;flex-wrap:wrap;gap:4px 14px;padding:4px 2px 0;
+  font-size:var(--fs-tiny);color:var(--text-muted);}
+.bubkey i{display:inline-block;width:8px;height:8px;border-radius:50%;
+  margin-right:4px;vertical-align:-1px;opacity:.8;}
+.bubkey .w{background:var(--up);} .bubkey .l{background:var(--down);}
+.bubkey .e{background:var(--text-muted);}
 .gradegrid{table-layout:fixed;width:100%;}
 .gradegrid th,.gradegrid td{padding:5px 2px;text-align:center;font-size:var(--fs-tiny);}
 .gradegrid th.rk,.gradegrid td.rk{width:1.6em;color:var(--text-muted);}
@@ -372,6 +391,18 @@ BODY = """
     <th class="bw">Best</th>
   </tr></thead><tbody id="bench"></tbody></table>
   <div class="bench-note" id="benchnote"></div>
+ </section>
+
+ <section class="pt-panel" id="bubpanel" hidden>
+  <header>Points for, points against<span class="sub" id="bubsub"></span></header>
+  <div id="bub"></div>
+  <div class="bubkey">
+   <span><i class="w"></i>winning record</span>
+   <span><i class="l"></i>losing</span>
+   <span><i class="e"></i>even</span>
+   <span>bubble size = wins</span>
+  </div>
+  <details class="agree-tbl"><summary>table</summary><div id="bubtbl"></div></details>
  </section>
 
  <section class="pt-panel" id="crowspanel" hidden>
@@ -779,6 +810,7 @@ function paint(){
   var top = shame[0].p_shame || 1;
   el("gradegrid").innerHTML = gradeGrid(params.teams);
   renderBench(params);
+  renderBub(params);
   renderChats(params);
   renderPath(result, params);
   renderFirst(result);
@@ -1548,6 +1580,157 @@ function agreeTable(d){
              '</td><td>' + t.mine + '</td><td>' + (t.gap > 0 ? "+" : "") + t.gap +
              '</td></tr>';
     }).join("") + '</tbody></table>';
+}
+
+/* ---- points for, points against ------------------------------------------
+   What a team has DONE against what it has been SHOWN, a week at a time. The
+   diagonal is break-even, so above it you outscore your opponents and below it
+   you do not, and the distance from it is the season in one number.
+
+   Both axes are deliberately drawn on the SAME domain. That is the only thing
+   that makes the diagonal mean anything: squeeze the vertical range to fit the
+   points-for spread and the 45-degree line stops being break-even and becomes
+   decoration. It costs some vertical separation and it is worth it.
+
+   Position and colour are not the same variable, which is why both earn a
+   channel here. Position is what a team has scored and allowed -- how well it
+   has actually played. Colour and size are its record -- what the schedule paid
+   it for that. The teams worth looking at are the ones where those two
+   disagree: Gypsy sits third in the league for points and carries a losing
+   record, which is not a flaw in the chart, it is the point of it. The subtitle
+   counts them. Area (not radius) carries the wins, so r goes as the square root.
+*/
+function bubRows(params){
+  var ab = {}, rows = {}, out = [];
+  (params.teams || []).forEach(function(t){ ab[t.team_id] = t; });
+  (params.weeks || []).forEach(function(wk){
+    if(wk.state !== "final") return;
+    (wk.matchups || []).forEach(function(m){
+      [[m.home, m.away, m.home_points, m.away_points],
+       [m.away, m.home, m.away_points, m.home_points]].forEach(function(s){
+        var id = s[0], mine = s[1 + 1], his = s[3];
+        var r = rows[id] || (rows[id] = {id: id, pf: 0, pa: 0, g: 0, w: 0, l: 0, t: 0});
+        r.pf += mine; r.pa += his; r.g += 1;
+        if(mine > his) r.w += 1; else if(mine < his) r.l += 1; else r.t += 1;
+      });
+    });
+  });
+  for(var k in rows){
+    var r = rows[k], t = ab[r.id];
+    if(!t || !r.g) continue;
+    out.push({abbrev: t.abbrev, name: t.name, is_us: t.is_us, g: r.g,
+              w: r.w, l: r.l, t: r.t,
+              pf: r.pf / r.g, pa: r.pa / r.g, diff: (r.pf - r.pa) / r.g});
+  }
+  return out.length >= 2 ? out : null;
+}
+
+/* A record the points do not justify: outscored and winning, or outscoring and
+   losing. Ties count as half a win, so .500 is the line on both sides. */
+function bubOdd(r){
+  var winning = (r.w + 0.5 * r.t) > r.g / 2, losing = (r.w + 0.5 * r.t) < r.g / 2;
+  return (r.diff > 0 && losing) || (r.diff < 0 && winning);
+}
+
+function bubChart(rows){
+  var W = 240, H = 232, L = 30, T = 12, R = 10, B = 28;
+  var pw = W - L - R, ph = H - T - B;
+  var vals = [];
+  rows.forEach(function(r){ vals.push(r.pf, r.pa); });
+  var lo = Math.floor((Math.min.apply(null, vals) - 4) / 5) * 5;
+  var hi = Math.ceil((Math.max.apply(null, vals) + 4) / 5) * 5;
+  function X(v){ return L + pw * (v - lo) / (hi - lo); }
+  function Y(v){ return T + ph - ph * (v - lo) / (hi - lo); }
+  var maxW = Math.max.apply(null, rows.map(function(r){ return r.w; })) || 1;
+  function Rad(w){ return 3.2 + 8.0 * Math.sqrt(w) / Math.sqrt(maxW); }
+
+  var g = "", v;
+  for(v = lo; v <= hi; v += 5){
+    g += '<line class="gl" x1="' + X(v).toFixed(1) + '" y1="' + T +
+         '" x2="' + X(v).toFixed(1) + '" y2="' + (T + ph) + '"/>' +
+         '<line class="gl" x1="' + L + '" y1="' + Y(v).toFixed(1) +
+         '" x2="' + (L + pw) + '" y2="' + Y(v).toFixed(1) + '"/>';
+  }
+  var ref = '<line class="ref" x1="' + X(lo) + '" y1="' + Y(lo) +
+            '" x2="' + X(hi) + '" y2="' + Y(hi) + '"/>';
+  var zone = '<text class="zone" x="' + (L + 4) + '" y="' + (T + 9) +
+             '">outscoring</text>' +
+             '<text class="zone" x="' + (L + pw - 4) + '" y="' + (T + ph - 4) +
+             '" text-anchor="end">outscored</text>';
+
+  var ticks = "";
+  for(v = lo; v <= hi; v += 5){
+    ticks += '<text class="ax" x="' + X(v).toFixed(1) + '" y="' + (T + ph + 10) +
+             '" text-anchor="middle">' + v + '</text>' +
+             '<text class="ax" x="' + (L - 4) + '" y="' + (Y(v) + 2.5).toFixed(1) +
+             '" text-anchor="end">' + v + '</text>';
+  }
+  var axl = '<text class="axl" x="' + (L + pw / 2) + '" y="' + (H - 3) +
+            '" text-anchor="middle">points against, per week &rarr;</text>' +
+            '<text class="axl" transform="translate(7,' + (T + ph / 2) +
+            ') rotate(-90)" text-anchor="middle">points for &rarr;</text>';
+
+  /* Biggest first, so a small bubble is never buried under a large one. */
+  var placed = [];
+  var pts = rows.slice().sort(function(a, b){ return b.w - a.w; }).map(function(r){
+    var cls = (r.w + 0.5 * r.t) > r.g / 2 ? "win"
+            : ((r.w + 0.5 * r.t) < r.g / 2 ? "lose" : "even");
+    var rec = r.w + "-" + r.l + (r.t ? "-" + r.t : "");
+    var tip = r.name + " (" + rec + ") — " + r.pf.toFixed(1) + " for, " +
+              r.pa.toFixed(1) + " against, " +
+              (r.diff >= 0 ? "+" : "") + r.diff.toFixed(1) + " a week" +
+              (bubOdd(r) ? " · record does not match the points" : "");
+    var cx = X(r.pa), cy = Y(r.pf), rad = Rad(r.w);
+    /* Five teams sit within three points of each other, so centred tags
+       overprint. Try the bubble's centre first, then just above and below it,
+       and take the first slot no earlier tag has claimed. Biggest bubbles are
+       placed first, so the crowded small ones are the ones that move. */
+    var hw = r.abbrev.length * 1.7 + 1;     /* half-width of this tag, in user units */
+    var ty = null, cand = [cy, cy - rad - 4, cy + rad + 4, cy - rad - 9,
+                           cy + rad + 9, cy - rad - 14, cy + rad + 14,
+                           cy - rad - 19, cy + rad + 19];
+    for(var ci = 0; ci < cand.length && ty === null; ci++){
+      var free = true;
+      for(var pi = 0; pi < placed.length; pi++){
+        if(Math.abs(placed[pi][0] - cx) < hw + placed[pi][2] &&
+           Math.abs(placed[pi][1] - cand[ci]) < 6.2){ free = false; break; }
+      }
+      if(free) ty = cand[ci];
+    }
+    if(ty === null) ty = cy;
+    placed.push([cx, ty, hw]);
+    return '<g><title>' + esc(tip) + '</title>' +
+      '<circle class="dot ' + cls + '" cx="' + cx.toFixed(1) + '" cy="' +
+        cy.toFixed(1) + '" r="' + rad.toFixed(1) + '"/>' +
+      '<text class="tag" x="' + cx.toFixed(1) + '" y="' + ty.toFixed(1) +
+        '">' + esc(r.abbrev) + '</text></g>';
+  }).join("");
+
+  return '<svg class="bub" viewBox="0 0 ' + W + ' ' + H + '" role="img">' +
+         g + ref + zone + ticks + axl + pts + '</svg>';
+}
+
+function bubTable(rows){
+  var r = rows.slice().sort(function(a, b){ return b.diff - a.diff; });
+  return '<table><thead><tr><th>team</th><th>for</th><th>against</th>' +
+    '<th>diff</th><th>record</th></tr></thead><tbody>' + r.map(function(t){
+      return '<tr><td>' + esc(t.abbrev) + (bubOdd(t) ? " *" : "") + '</td><td>' +
+        t.pf.toFixed(1) + '</td><td>' + t.pa.toFixed(1) + '</td><td>' +
+        (t.diff >= 0 ? "+" : "") + t.diff.toFixed(1) + '</td><td>' +
+        t.w + "-" + t.l + (t.t ? "-" + t.t : "") + '</td></tr>';
+    }).join("") + '</tbody></table>';
+}
+
+function renderBub(params){
+  var rows = bubRows(params);
+  if(!rows) return;
+  var odd = rows.filter(bubOdd).length;
+  el("bub").innerHTML = bubChart(rows);
+  el("bubtbl").innerHTML = bubTable(rows) +
+    '<div class="bench-note">* record the points do not justify</div>';
+  el("bubsub").textContent = rows[0].g + " weeks played · " + odd + " of " +
+    rows.length + " have a record their points do not justify";
+  el("bubpanel").hidden = false;
 }
 
 function renderAgree(result){
