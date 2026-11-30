@@ -395,7 +395,7 @@ BODY = """
  </section>
 
  <section class="pt-panel" id="bubpanel" hidden>
-  <header>Points for, points against<span class="sub" id="bubsub"></span></header>
+  <header>Jake&rsquo;s Bubble Chart<span class="sub" id="bubsub"></span></header>
   <div id="bub"></div>
   <div class="bubkey">
    <span><i class="w"></i>winning record</span>
