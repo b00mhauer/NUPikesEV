@@ -1735,6 +1735,11 @@ function opponentOf(teamId){
 function american(p){
   if(!(p > 0 && p < 1)) return "\u2014";
   var v = p >= 0.5 ? -100 * p / (1 - p) : 100 * (1 - p) / p;
+  /* A fair price on a near-settled game runs to ten digits -- a 99.9997% side
+     prices at -8,601,067,700, which is noise wearing the costume of precision.
+     Real books stop quoting long before that, and so do we. */
+  var CAP = 100000;
+  if (Math.abs(v) > CAP) v = v < 0 ? -CAP : CAP;
   var step = Math.abs(v) >= 1000 ? 100 : (Math.abs(v) >= 300 ? 25 : 5);
   var r = Math.round(v / step) * step;
   if (r > -100 && r < 100) r = v < 0 ? -100 : 100;   /* no book prices inside even */

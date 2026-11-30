@@ -378,8 +378,20 @@
             ? Math.max(0, m[side + "_minutes"] || 0) / TEAM_MINUTES
             : Number(m[side + "_frac"]);
           frac = Math.min(1, Math.max(0, frac));
-          mu[side] = (m[side + "_proj"] === undefined) ? m[side + "_points"] : m[side + "_proj"];
-          sd[side] = Math.sqrt((s2 + v) * frac);
+          /* Nothing left to kick off means the final score is already on the
+             board. ESPN keeps a week "live" for days after the last whistle and
+             its live PROJECTION never quite settles onto the actual, so trusting
+             the projection once a lineup is done hands a decided game to the
+             side that lost it: week 12 read PAE's 82.6 projection over KRUE's
+             81.0 and called it 100% to PAE, while the real score on the board
+             was KRUE 81.0, PAE 75.8. When there is nothing left, points decide. */
+          if (frac <= 0) {
+            mu[side] = m[side + "_points"];
+            sd[side] = 0;
+          } else {
+            mu[side] = (m[side + "_proj"] === undefined) ? m[side + "_points"] : m[side + "_proj"];
+            sd[side] = Math.sqrt((s2 + v) * frac);
+          }
         } else {
           mu[side] = t.prior_weekly[String(week)] + post[t.team_id].shift;
           sd[side] = Math.sqrt(s2 + v);

@@ -47,7 +47,11 @@ OUT_THIS_WEEK = {"OUT", "DOUBTFUL", "SUSPENSION"}
 OUT_FOR_NOW = {"INJURY_RESERVE", "NOT_ACTIVE"}
 IR_SLOT = 21
 BENCH_SLOT = 20
-STARTER_SLOTS = {0, 2, 4, 6, 16, 17, 23}   # QB RB WR TE K DST RB/WR-flex
+# QB RB WR TE K DST + the flex. ESPN numbers the flex by what it accepts: 3 is
+# RB/WR, 23 is RB/WR/TE. THIS league runs slot 3 and never uses 23, so leaving 3
+# out hid one starter on all twelve rosters -- every team's flex, all season.
+# Both are listed so the set survives a settings change in either direction.
+STARTER_SLOTS = {0, 2, 3, 4, 6, 16, 17, 23}
 
 
 def league_url(season: int | None = None) -> str:
