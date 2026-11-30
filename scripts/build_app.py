@@ -234,6 +234,7 @@ section{margin-bottom:12px;}
      panel's own ground and let it read over whatever it crosses. */
   paint-order:stroke fill;stroke:var(--surface-1);stroke-width:1.7px;
   stroke-linejoin:round;}
+.bub .em{text-anchor:middle;dominant-baseline:central;cursor:default;}
 .bub .zone{fill:var(--text-muted);font-size:6px;fill-opacity:.65;}
 .bubkey{display:flex;flex-wrap:wrap;gap:4px 14px;padding:4px 2px 0;
   font-size:var(--fs-tiny);color:var(--text-muted);}
@@ -1603,6 +1604,16 @@ function agreeTable(d){
 function bubRows(params){
   var ab = {}, rows = {}, out = [];
   (params.teams || []).forEach(function(t){ ab[t.team_id] = t; });
+  /* The league's own name for each owner, same source and same substring match
+     as Jack vs Olly: the emoji table carries surnames, ESPN carries full names.
+     A team with no emoji keeps its abbreviation rather than vanishing. */
+  var emo = {}, own = (COMMISH && COMMISH.owners) || {};
+  for(var e in own){
+    var sur = String(own[e]).toLowerCase();
+    (params.teams || []).forEach(function(t){
+      if(String(t.owner || "").toLowerCase().indexOf(sur) >= 0) emo[t.team_id] = e;
+    });
+  }
   (params.weeks || []).forEach(function(wk){
     if(wk.state !== "final") return;
     (wk.matchups || []).forEach(function(m){
@@ -1618,7 +1629,8 @@ function bubRows(params){
   for(var k in rows){
     var r = rows[k], t = ab[r.id];
     if(!t || !r.g) continue;
-    out.push({abbrev: t.abbrev, name: t.name, is_us: t.is_us, g: r.g,
+    out.push({abbrev: t.abbrev, emoji: emo[r.id] || "", name: t.name,
+              team_id: t.team_id, g: r.g,
               w: r.w, l: r.l, t: r.t,
               pf: r.pf / r.g, pa: r.pa / r.g, diff: (r.pf - r.pa) / r.g});
   }
@@ -1642,7 +1654,12 @@ function bubChart(rows){
   function X(v){ return L + pw * (v - lo) / (hi - lo); }
   function Y(v){ return T + ph - ph * (v - lo) / (hi - lo); }
   var maxW = Math.max.apply(null, rows.map(function(r){ return r.w; })) || 1;
-  function Rad(w){ return 3.2 + 8.0 * Math.sqrt(w) / Math.sqrt(maxW); }
+  /* Radius, not area, goes with the wins. Area is the honest encoding for a
+     magnitude and it is what this drew first, but across a 2-to-8 range it
+     compresses the ends into near-identical discs -- the chart stopped saying
+     anything the colour was not already saying. Diameter exaggerates, on
+     purpose, and the count is in every tooltip and in the table. */
+  function Rad(w){ return 2.0 + 11.0 * w / maxW; }
 
   var g = "", v;
   for(v = lo; v <= hi; v += 5){
@@ -1670,9 +1687,18 @@ function bubChart(rows){
             '<text class="axl" transform="translate(7,' + (T + ph / 2) +
             ') rotate(-90)" text-anchor="middle">points for &rarr;</text>';
 
-  /* Biggest first, so a small bubble is never buried under a large one. */
-  var placed = [];
-  var pts = rows.slice().sort(function(a, b){ return b.w - a.w; }).map(function(r){
+  /* Biggest first, so a small bubble is never buried under a large one -- and
+     the PINNED team last of all, on top of everything, because the one bubble a
+     reader came to find is the one they should never have to dig out of the
+     pile. Pinned, not `is_us`: this page is shared, every owner reading it is
+     looking for a different bubble, and is_us is false for all twelve in the
+     published data anyway. Nothing moves if nobody has pinned a team. */
+  var pts = rows.slice().sort(function(a, b){
+    var am = MINE !== null && String(a.team_id) === String(MINE);
+    var bm = MINE !== null && String(b.team_id) === String(MINE);
+    if(am !== bm) return am ? 1 : -1;
+    return b.w - a.w;
+  }).map(function(r){
     var cls = (r.w + 0.5 * r.t) > r.g / 2 ? "win"
             : ((r.w + 0.5 * r.t) < r.g / 2 ? "lose" : "even");
     var rec = r.w + "-" + r.l + (r.t ? "-" + r.t : "");
@@ -1681,29 +1707,27 @@ function bubChart(rows){
               (r.diff >= 0 ? "+" : "") + r.diff.toFixed(1) + " a week" +
               (bubOdd(r) ? " · record does not match the points" : "");
     var cx = X(r.pa), cy = Y(r.pf), rad = Rad(r.w);
-    /* Five teams sit within three points of each other, so centred tags
-       overprint. Try the bubble's centre first, then just above and below it,
-       and take the first slot no earlier tag has claimed. Biggest bubbles are
-       placed first, so the crowded small ones are the ones that move. */
-    var hw = r.abbrev.length * 1.7 + 1;     /* half-width of this tag, in user units */
-    var ty = null, cand = [cy, cy - rad - 4, cy + rad + 4, cy - rad - 9,
-                           cy + rad + 9, cy - rad - 14, cy + rad + 14,
-                           cy - rad - 19, cy + rad + 19];
-    for(var ci = 0; ci < cand.length && ty === null; ci++){
-      var free = true;
-      for(var pi = 0; pi < placed.length; pi++){
-        if(Math.abs(placed[pi][0] - cx) < hw + placed[pi][2] &&
-           Math.abs(placed[pi][1] - cand[ci]) < 6.2){ free = false; break; }
-      }
-      if(free) ty = cand[ci];
-    }
-    if(ty === null) ty = cy;
-    placed.push([cx, ty, hw]);
+    /* The emoji IS the mark; it sizes with its bubble so a two-win disc is not
+       swamped by its own glyph. A team without one falls back to the abbrev.
+
+       Nothing is nudged. An earlier cut slid crowded glyphs clear of each other
+       and it was plainly worse: in a five-team pile-up somebody has to travel a
+       long way, and a mark sitting 25 units from its own circle has stopped
+       describing a data point. Overlap here is not a drawing fault, it is the
+       league -- five teams really are within three points of each other. Every
+       glyph sits on its own coordinates, the rings show who is where, and the
+       hover and the table carry the detail. Jack vs Olly settles it the same way.
+    */
+    var fs = Math.max(6.5, Math.min(13, rad * 1.25));
+    var ty = cy;
+    var mark = r.emoji
+      ? '<text class="em" x="' + cx.toFixed(1) + '" y="' + ty.toFixed(1) +
+        '" style="font-size:' + fs.toFixed(1) + 'px">' + r.emoji + '</text>'
+      : '<text class="tag" x="' + cx.toFixed(1) + '" y="' + ty.toFixed(1) +
+        '">' + esc(r.abbrev) + '</text>';
     return '<g><title>' + esc(tip) + '</title>' +
       '<circle class="dot ' + cls + '" cx="' + cx.toFixed(1) + '" cy="' +
-        cy.toFixed(1) + '" r="' + rad.toFixed(1) + '"/>' +
-      '<text class="tag" x="' + cx.toFixed(1) + '" y="' + ty.toFixed(1) +
-        '">' + esc(r.abbrev) + '</text></g>';
+        cy.toFixed(1) + '" r="' + rad.toFixed(1) + '"/>' + mark + '</g>';
   }).join("");
 
   return '<svg class="bub" viewBox="0 0 ' + W + ' ' + H + '" role="img">' +
@@ -1714,7 +1738,8 @@ function bubTable(rows){
   var r = rows.slice().sort(function(a, b){ return b.diff - a.diff; });
   return '<table><thead><tr><th>team</th><th>for</th><th>against</th>' +
     '<th>diff</th><th>record</th></tr></thead><tbody>' + r.map(function(t){
-      return '<tr><td>' + esc(t.abbrev) + (bubOdd(t) ? " *" : "") + '</td><td>' +
+      return '<tr><td>' + (t.emoji ? t.emoji + " " : "") + esc(t.abbrev) +
+        (bubOdd(t) ? " *" : "") + '</td><td>' +
         t.pf.toFixed(1) + '</td><td>' + t.pa.toFixed(1) + '</td><td>' +
         (t.diff >= 0 ? "+" : "") + t.diff.toFixed(1) + '</td><td>' +
         t.w + "-" + t.l + (t.t ? "-" + t.t : "") + '</td></tr>';
