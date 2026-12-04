@@ -340,11 +340,6 @@ details[open] summary::after{content:" \\2212";}
 .note b{color:var(--text-primary);} .note code{color:var(--amber);font-size:var(--fs-tiny);}
 .note ul{margin:6px 0;padding-left:18px;} .note li{margin:3px 0;}
 /* --- the tape --- */
-.spark{display:block;width:62px;height:20px;overflow:visible;}
-.spark .ln{fill:none;stroke:var(--text-secondary);stroke-width:1.5;}
-.spark .ln.up{stroke:var(--up);} .spark .ln.dn{stroke:var(--down);}
-.spark .zero{stroke:var(--grid-strong);stroke-width:1;stroke-dasharray:2 2;}
-.spark .dot{fill:var(--text-primary);}
 .chart{width:100%;height:auto;max-height:150px;overflow:visible;margin:4px 0 2px;}
 .chart .ln{fill:none;stroke:var(--amber);stroke-width:2;}
 .chart .ln.recon{stroke-dasharray:3 3;opacity:.55;}
@@ -361,7 +356,6 @@ details[open] summary::after{content:" \\2212";}
 @media(max-width:430px){
   .topbar{margin-left:-7px;margin-right:-7px;}   /* must match the wrap's padding */
   .lineup{grid-template-columns:repeat(2,1fr);}
-  .spark{width:48px;}
   .wrap{padding:0 7px 48px;}
   .hide-s{display:none;}
   .chips{grid-template-columns:repeat(2,1fr);}
@@ -381,8 +375,8 @@ BODY = """
  <section class="pt-panel">
   <header>The money<span class="sub" id="moneysub"></span></header>
   <table class="pt-table"><thead><tr>
-    <th>Team</th><th class="pt-num">EV</th><th>Tape</th><th class="pt-num">Champ</th>
-    <th class="pt-num hide-s">Money</th><th class="pt-num hide-s">Playoff</th><th class="pt-num">Plaque</th>
+    <th>Team</th><th class="pt-num">EV</th><th class="pt-num">Playoff</th>
+    <th class="pt-num hide-s">Money</th><th class="pt-num">Champ</th><th class="pt-num">Plaque</th>
   </tr></thead><tbody id="money"></tbody></table>
  </section>
 
@@ -666,20 +660,6 @@ function path(vals, w, h, pad){
   };
 }
 
-function sparkline(tid){
-  var vals = series(tid, "ev");
-  if(vals.length < 2) return '<svg class="spark" viewBox="0 0 62 20"></svg>';
-  var p = path(vals, 62, 20, 2);
-  var d = p.pts.map(function(pt, i){ return (i ? "L" : "M") + pt[0].toFixed(1) + " " + pt[1].toFixed(1); }).join(" ");
-  var rising = vals[vals.length-1] >= vals[0];
-  var zero = (p.lo <= 0 && p.hi >= 0) ?
-    '<line class="zero" x1="0" y1="' + p.y(0).toFixed(1) + '" x2="62" y2="' + p.y(0).toFixed(1) + '"/>' : "";
-  var last = p.pts[p.pts.length-1];
-  return '<svg class="spark" viewBox="0 0 62 20">' + zero +
-    '<path class="ln ' + (rising ? "up" : "dn") + '" d="' + d + '"/>' +
-    '<circle class="dot" cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="1.6"/></svg>';
-}
-
 /* Stock-tape ranges. One selection shared by every open panel -- simpler than
    per-team state, and switching re-renders the chart in place rather than
    repainting, so the panel you are reading stays open. The tape is thinned after
@@ -800,12 +780,11 @@ function paint(){
         ' out">✖</span>' : "") + '</span><span class="own">' + esc(t.owner) + '</span></td>' +
       '<td class="pt-num ev ' + (t.ev_usd >= 0 ? "pos" : "neg") + '">' + fmtUsd(t.ev_usd) +
         (sw !== null && Math.abs(sw) >= 1 ? '<span class="own">' + fmtUsd(sw) + '</span>' : "") + '</td>' +
-      '<td>' + sparkline(t.team_id) + '</td>' +
-      '<td class="pt-num">' + pct(t.p_champ) + '</td>' +
+      '<td class="pt-num">' + pct(t.p_playoffs, 0) + '</td>' +
       '<td class="pt-num hide-s">' + pct(t.p_money) + '</td>' +
-      '<td class="pt-num hide-s">' + pct(t.p_playoffs, 0) + '</td>' +
+      '<td class="pt-num">' + pct(t.p_champ) + '</td>' +
       '<td class="pt-num">' + pct(t.p_shame) + '</td></tr>' +
-    '<tr class="detail" data-for="' + t.team_id + '" hidden><td colspan="7">' + detail(t) + '</td></tr>';
+    '<tr class="detail" data-for="' + t.team_id + '" hidden><td colspan="6">' + detail(t) + '</td></tr>';
   }).join("");
 
   /* Delegated on the table, which survives the redraw. Binding per button and
