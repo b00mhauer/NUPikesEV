@@ -624,7 +624,59 @@ function run(){
   result = EVSim.simulate(params, SIMS, SEED, false);
   var liveWeek = params.weeks.filter(function(w){ return w.state === "live"; })[0];
   baseline = liveWeek ? EVSim.simulate(params, SIMS, SEED, true) : null;
+  logOdds();
   paint();
+}
+
+/* ---- the local tape ------------------------------------------------------
+   The committed tape only gains a point when GitHub actually runs the job, and
+   on a Sunday it mostly does not: the schedule asks for a run every fifteen
+   minutes through the game windows and the afternoon this was written GitHub
+   created NONE of the eleven it was asked for between 18:03 and 20:33. Every
+   reading that day came from one push-triggered run taking three sweeps in a
+   burst -- which is why the gaps WITHIN a run look like five minutes while the
+   gaps between runs are hours.
+
+   But this page re-simulates all twelve seasons in the browser every sixty
+   seconds while a week is live, off ESPN's own live scores. It already knows
+   the current odds; it was simply throwing them away. So it keeps its own
+   readings for the day here.
+
+   These are this device's observations, not a shared record: another owner
+   opening the page builds his own, and clearing site data clears them. That is
+   an acceptable trade for a chart whose whole question is "what happened this
+   afternoon", and the chart marks which points came from where. */
+var ODDS_KEY = "pike-ev-odds";
+var ODDS_MAX = 600;                 /* a full day at one a minute, with room */
+
+function oddsDayKey(){
+  var d = new Date();
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+}
+
+function localOdds(){
+  try {
+    var raw = localStorage.getItem(ODDS_KEY);
+    if(!raw) return [];
+    var box = JSON.parse(raw);
+    return (box && box.day === oddsDayKey() && box.pts) ? box.pts : [];
+  } catch(e){ return []; }
+}
+
+function logOdds(){
+  if(!result || !result.teams) return;
+  var live = params.weeks.filter(function(w){ return w.state === "live"; })[0];
+  if(!live) return;                 /* nothing to watch between weeks */
+  var pts = localOdds();
+  var at = Math.floor(Date.now() / 1000);
+  if(pts.length && at - pts[pts.length - 1][0] < 45) return;   /* one a minute */
+  var row = [at, {}];
+  result.teams.forEach(function(t){ row[1][t.team_id] = Math.round(t.p_playoffs * 1000) / 1000; });
+  pts.push(row);
+  while(pts.length > ODDS_MAX) pts.shift();
+  try {
+    localStorage.setItem(ODDS_KEY, JSON.stringify({day: oddsDayKey(), pts: pts}));
+  } catch(e){}
 }
 
 function byId(res, id){ return res.teams.filter(function(t){ return t.team_id === id; })[0]; }
@@ -1836,9 +1888,29 @@ function oddsToday(){
   })) idx.shift();
   if(idx.length < 2) return {n: idx.length, rows: null};
 
+  /* Merge the committed tape with what this browser has watched today. Both
+     are readings of the same number; the tape's are shared and sparse, the
+     local ones are dense and only ours. Sorted into one timeline, deduped
+     where they land within half a minute of each other -- a push-triggered
+     sweep and a browser tick can easily coincide, and two dots on top of each
+     other would draw a kink that never happened. */
+  var stamps = idx.map(function(i){ return {t: at[i], i: i, local: null}; });
+  localOdds().forEach(function(row){
+    var near = stamps.some(function(s2){ return Math.abs(s2.t - row[0]) < 30; });
+    if(!near) stamps.push({t: row[0], i: null, local: row[1]});
+  });
+  stamps.sort(function(a2, b2){ return a2.t - b2.t; });
+  if(stamps.length < 2) return {n: stamps.length, rows: null};
+
+  function val(tid, sp){
+    if(sp.i !== null) return at_(tid, sp.i);
+    var v = sp.local[tid];
+    return (v === undefined || v === null) ? null : Number(v) * 100;
+  }
+
   var rows = [];
   (params.teams || []).forEach(function(t){
-    var pts = idx.map(function(i){ return at_(t.team_id, i); });
+    var pts = stamps.map(function(sp){ return val(t.team_id, sp); });
     var got = pts.filter(function(v){ return v !== null; });
     if(got.length < 2) return;
     rows.push({id: t.team_id, abbrev: t.abbrev, emoji: emo[t.team_id] || "",
@@ -1853,8 +1925,9 @@ function oddsToday(){
     return (r.hi - r.lo) < 0.5 && (r.last <= 0.5 || r.last >= 99.5);
   });
   var live = rows.filter(function(r){ return settled.indexOf(r) < 0; });
-  return {n: idx.length, rows: live.length ? live : null, settled: settled,
-          at: idx.map(function(i){ return at[i]; })};
+  return {n: stamps.length, rows: live.length ? live : null, settled: settled,
+          at: stamps.map(function(sp){ return sp.t; }),
+          mine: stamps.filter(function(sp){ return sp.i === null; }).length};
 }
 
 function oddsChart(d){
@@ -1926,7 +1999,8 @@ function renderOdds(){
   el("odds").innerHTML = oddsChart(d) +
     (note ? '<div class="oddsnote">' + note + "</div>" : "");
   el("oddssub").textContent = d.n + " reading" + (d.n === 1 ? "" : "s") +
-    " today \u00b7 " + movers + " of " + d.rows.length + " moved a point or more";
+    " today" + (d.mine ? " (" + d.mine + " watched on this device)" : "") +
+    " \u00b7 " + movers + " of " + d.rows.length + " moved a point or more";
   el("oddspanel").hidden = false;
 }
 
