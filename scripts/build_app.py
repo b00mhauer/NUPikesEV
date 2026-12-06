@@ -235,6 +235,16 @@ section{margin-bottom:12px;}
   paint-order:stroke fill;stroke:var(--surface-1);stroke-width:1.7px;
   stroke-linejoin:round;}
 .bub .em{text-anchor:middle;dominant-baseline:central;cursor:default;}
+.odds{width:100%;height:auto;display:block;overflow:visible;}
+.odds .gl{stroke:var(--grid);stroke-width:.5;}
+.odds .ax{fill:var(--text-muted);font-size:6.5px;}
+.odds .ol{fill:none;stroke:var(--text-secondary);stroke-width:1.2;opacity:.5;
+  stroke-linejoin:round;stroke-linecap:round;}
+.odds .ol.me{stroke:var(--amber);stroke-width:2;opacity:1;}
+.odds g:hover .ol{stroke:var(--text-primary);opacity:1;}
+.odds .oe{font-size:8px;dominant-baseline:central;cursor:default;}
+.oddsnote{display:flex;flex-wrap:wrap;gap:4px 16px;padding:4px 2px 0;
+  font-size:var(--fs-tiny);color:var(--text-muted);}
 .cgtbl{width:100%;}
 .cgtbl th{font-size:var(--fs-tiny);color:var(--text-muted);font-weight:400;
   text-align:left;padding:3px 6px;}
@@ -423,6 +433,11 @@ BODY = """
    <span>bubble size = wins</span>
   </div>
   <details class="agree-tbl"><summary>table</summary><div id="bubtbl"></div></details>
+ </section>
+
+ <section class="pt-panel" id="oddspanel" hidden>
+  <header>Playoff odds today<span class="sub" id="oddssub"></span></header>
+  <div id="odds"></div>
  </section>
 
  <section class="pt-panel" id="closepanel" hidden>
@@ -821,6 +836,7 @@ function paint(){
   el("gradegrid").innerHTML = gradeGrid(params.teams);
   renderBench(params);
   renderBub(params);
+  renderOdds();
   renderClose(params);
   renderChats(params);
   renderPath(result, params);
@@ -1768,6 +1784,152 @@ function renderBub(params){
   el("bubpanel").hidden = false;
 }
 
+/* ---- playoff odds, today --------------------------------------------------
+   The one number that actually moves on a Sunday. EV barely twitches for a team
+   already out of the money, but its playoff odds swing all afternoon, so this
+   plots the odds themselves against the clock.
+
+   TODAY means the viewer's own midnight, not the server's: the tape is stamped
+   in epoch seconds but it is read on a phone in Chicago, and a chart headed
+   "today" that starts at 6pm because UTC says so is simply wrong.
+
+   One line per team, all in one quiet ink, with the emoji at the right-hand end
+   doing the identifying -- twelve categorical hues is more colours than anyone
+   can hold, and the house palette only has eight that survive a CVD check. The
+   PINNED team draws in amber over the top. A team that has not moved all day is
+   still drawn: a flat line at 0 or 100 is information, and dropping it would
+   quietly turn twelve teams into six.
+
+   Resolution is whatever the tape has. The job asks GitHub for a run every
+   fifteen minutes through the game windows and GitHub grants a fraction of
+   them, so the subtitle states the sample count rather than implying a cadence
+   nobody controls. Under two points today there is no line to draw and the
+   panel says so instead of inventing one. */
+function oddsToday(){
+  var at = hist.at || [], from = new Date();
+  from.setHours(0, 0, 0, 0);
+  var t0 = Math.floor(from.getTime() / 1000);
+  var idx = [];
+  for(var i = 0; i < at.length; i++) if(at[i] >= t0) idx.push(i);
+  if(idx.length < 2) return {n: idx.length, rows: null};
+
+  var emo = {}, own = (COMMISH && COMMISH.owners) || {};
+  for(var e in own){
+    var sur = String(own[e]).toLowerCase();
+    (params.teams || []).forEach(function(t){
+      if(String(t.owner || "").toLowerCase().indexOf(sur) >= 0) emo[t.team_id] = e;
+    });
+  }
+  /* The raw column, NOT series(): that helper maps every value through Number,
+     and Number(null) is 0 -- so a reading taken before this series existed came
+     back as a team on zero percent and the chart drew a cliff down to the floor
+     that never happened. A gap has to stay a gap. */
+  var raw = (hist.series || {}).playoffs || {};
+  function at_(tid, i){
+    var v = (raw[String(tid)] || [])[i];
+    return (v === undefined || v === null || v === "") ? null : Number(v) * 100;
+  }
+  /* Drop the readings at the head of the day that predate the series, so the
+     axis starts where the line does rather than at an empty midnight. */
+  while(idx.length && !(params.teams || []).some(function(t){
+    return at_(t.team_id, idx[0]) !== null;
+  })) idx.shift();
+  if(idx.length < 2) return {n: idx.length, rows: null};
+
+  var rows = [];
+  (params.teams || []).forEach(function(t){
+    var pts = idx.map(function(i){ return at_(t.team_id, i); });
+    var got = pts.filter(function(v){ return v !== null; });
+    if(got.length < 2) return;
+    rows.push({id: t.team_id, abbrev: t.abbrev, emoji: emo[t.team_id] || "",
+               name: t.name, pts: pts, last: got[got.length - 1], first: got[0],
+               hi: Math.max.apply(null, got), lo: Math.min.apply(null, got)});
+  });
+  /* A team pinned at 0 or 100 all day is a flat line carrying one bit -- and by
+     December there are five of them, stacking five emoji in one corner. They
+     come out of the plot and go in a line underneath instead: still named,
+     still counted, just not pretending to be a time series. */
+  var settled = rows.filter(function(r){
+    return (r.hi - r.lo) < 0.5 && (r.last <= 0.5 || r.last >= 99.5);
+  });
+  var live = rows.filter(function(r){ return settled.indexOf(r) < 0; });
+  return {n: idx.length, rows: live.length ? live : null, settled: settled,
+          at: idx.map(function(i){ return at[i]; })};
+}
+
+function oddsChart(d){
+  var W = 300, H = 150, L = 24, T = 10, R = 34, B = 20;
+  var pw = W - L - R, ph = H - T - B;
+  var n = d.at.length;
+  function X(i){ return L + (n < 2 ? pw : pw * i / (n - 1)); }
+  function Y(v){ return T + ph - ph * v / 100; }
+
+  var g = "";
+  [0, 25, 50, 75, 100].forEach(function(v){
+    g += '<line class="gl" x1="' + L + '" y1="' + Y(v).toFixed(1) + '" x2="' +
+         (L + pw) + '" y2="' + Y(v).toFixed(1) + '"/>' +
+         '<text class="ax" x="' + (L - 4) + '" y="' + (Y(v) + 2.5).toFixed(1) +
+         '" text-anchor="end">' + v + '</text>';
+  });
+  var clock = function(sec){
+    return new Date(sec * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+  };
+  g += '<text class="ax" x="' + L + '" y="' + (H - 6) + '">' + clock(d.at[0]) + '</text>' +
+       '<text class="ax" x="' + (L + pw) + '" y="' + (H - 6) +
+       '" text-anchor="end">' + clock(d.at[n - 1]) + '</text>';
+
+  /* Pinned team last, so its amber line is drawn over the quiet ones. */
+  var ordered = d.rows.slice().sort(function(a, b){
+    var am = MINE !== null && String(a.id) === String(MINE);
+    var bm = MINE !== null && String(b.id) === String(MINE);
+    return am === bm ? 0 : (am ? 1 : -1);
+  });
+  var lines = ordered.map(function(r){
+    var mine = MINE !== null && String(r.id) === String(MINE);
+    var dpath = "", pen = false;
+    r.pts.forEach(function(v, i){
+      if(v === null){ pen = false; return; }
+      dpath += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1) + " ";
+      pen = true;
+    });
+    var tip = r.name + " \u2014 " + Math.round(r.first) + "% to " +
+              Math.round(r.last) + "% today";
+    return '<g><title>' + esc(tip) + '</title>' +
+      '<path class="ol' + (mine ? " me" : "") + '" d="' + dpath.trim() + '"/>' +
+      '<text class="oe" x="' + (L + pw + 4) + '" y="' + Y(r.last).toFixed(1) +
+      '">' + (r.emoji || esc(r.abbrev)) + '</text></g>';
+  }).join("");
+
+  return '<svg class="odds" viewBox="0 0 ' + W + ' ' + H + '" role="img">' +
+         g + lines + '</svg>';
+}
+
+function renderOdds(){
+  var d = oddsToday();
+  if(!d.rows){
+    el("odds").innerHTML = '<div class="pt-mono-label">' +
+      (d.n ? "Only one reading so far today \u2014 a line needs two." :
+             "No readings yet today. The first run of the day starts the line.") +
+      "</div>";
+    el("oddssub").textContent = "";
+    el("oddspanel").hidden = false;
+    return;
+  }
+  var movers = d.rows.filter(function(r){ return Math.abs(r.last - r.first) >= 1; }).length;
+  var out = (d.settled || []).filter(function(r){ return r.last <= 0.5; });
+  var inn = (d.settled || []).filter(function(r){ return r.last >= 99.5; });
+  var note = "";
+  if(out.length) note += '<span>Out: ' + out.map(function(r){
+    return r.emoji || esc(r.abbrev); }).join(" ") + "</span>";
+  if(inn.length) note += '<span>In: ' + inn.map(function(r){
+    return r.emoji || esc(r.abbrev); }).join(" ") + "</span>";
+  el("odds").innerHTML = oddsChart(d) +
+    (note ? '<div class="oddsnote">' + note + "</div>" : "");
+  el("oddssub").textContent = d.n + " reading" + (d.n === 1 ? "" : "s") +
+    " today \u00b7 " + movers + " of " + d.rows.length + " moved a point or more";
+  el("oddspanel").hidden = false;
+}
+
 /* ---- close games ----------------------------------------------------------
    A one-score fantasy week is close to a coin flip -- neither manager controls
    which of nine players happens to clear his projection by two points on the
@@ -2238,6 +2400,7 @@ el("close").onclick = function(e){
   var b = e.target.closest ? e.target.closest(".cb") : null;
   if(!b || !params) return;
   closeBand = Number(b.dataset.band);
+  renderOdds();
   renderClose(params);
 };
 

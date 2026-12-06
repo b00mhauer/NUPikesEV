@@ -271,9 +271,10 @@ def test_calibration_is_shrunk_toward_one_early():
 # --------------------------------------------------------------------------
 # the tape
 # --------------------------------------------------------------------------
-def fake_result(ev):
+def fake_result(ev, playoffs=0.5):
     return {"teams": [{"team_id": tid, "ev_usd": v, "p_champ": 0.1, "p_shame": 0.1,
-                       "exp_wins": 7.0} for tid, v in ev.items()]}
+                       "p_playoffs": playoffs, "exp_wins": 7.0}
+                      for tid, v in ev.items()]}
 
 
 FAKE_PARAMS = {"teams": [{"team_id": 1, "prior_playoff": 95.0},
@@ -292,6 +293,32 @@ def test_the_tape_only_records_when_something_moved():
 
     real = ev_history.snapshot(fake_result({1: 140.0, 2: -140.0}), FAKE_PARAMS)
     assert ev_history.moved(hist, real, 1100)
+
+
+def test_odds_moving_records_a_tick_even_when_the_dollars_do_not():
+    """Late in a season a team can be out of the money -- EV pinned near its
+    floor, barely twitching -- while its playoff number swings all afternoon.
+    Watching only the dollars drew that afternoon as a flat line."""
+    hist = ev_history.empty(2026)
+    tick = ev_history.snapshot(fake_result({1: 100.0, 2: -100.0}, playoffs=0.50),
+                               FAKE_PARAMS)
+    ev_history.append(hist, tick, 1000, 13)
+
+    still = ev_history.snapshot(fake_result({1: 100.5, 2: -100.5}, playoffs=0.501),
+                                FAKE_PARAMS)
+    assert not ev_history.moved(hist, still, 1100), "neither one moved"
+
+    swung = ev_history.snapshot(fake_result({1: 100.5, 2: -100.5}, playoffs=0.58),
+                                FAKE_PARAMS)
+    assert ev_history.moved(hist, swung, 1100), "eight points of playoff odds is news"
+
+
+def test_the_tape_records_the_playoff_odds():
+    hist = ev_history.empty(2026)
+    tick = ev_history.snapshot(fake_result({1: 10.0, 2: -10.0}, playoffs=0.42),
+                               FAKE_PARAMS)
+    ev_history.append(hist, tick, 1000, 13)
+    assert hist["series"]["playoffs"]["1"] == [0.42]
 
 
 def test_the_tape_keeps_its_columns_aligned():

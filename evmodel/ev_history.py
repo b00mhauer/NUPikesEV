@@ -9,7 +9,7 @@ team one array per series. Columnar because the alternative — a list of object
      "at":    [epoch_seconds, ...],          # one per snapshot
      "week":  [3, 3, 4, ...],
      "series": {"ev": {"9": [...]}, "champ": {...}, "shame": {...},
-                "prior": {...}, "wins": {...}}}
+                "prior": {...}, "wins": {...}, "playoffs": {...}}}
 
 Two rules keep it small and honest:
   * a snapshot is only appended when something MOVED (or enough time passed that
@@ -23,13 +23,18 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-SERIES = ("ev", "champ", "shame", "prior", "wins")
+SERIES = ("ev", "champ", "shame", "prior", "wins", "playoffs")
 KEEP_DENSE_DAYS = 14
 DAY = 86400
 # Append even when nothing moved, so a quiet week still draws a line.
 HEARTBEAT_SECONDS = 6 * 3600
 # What counts as movement, in dollars of EV, for any single team.
 MOVE_USD = 2.0
+# ...and in playoff probability, for any single team. A dollar of EV and a point
+# of playoff odds are not the same thing late in a season: once a team is out of
+# the money its EV barely twitches while its playoff number swings all afternoon,
+# and a tape that only watched the dollars drew that afternoon as a flat line.
+MOVE_PLAYOFF = 0.005
 
 
 def empty(season: int) -> dict:
@@ -63,6 +68,7 @@ def snapshot(result: dict, params: dict) -> dict:
         "shame": round(t["p_shame"], 4),
         "prior": round(priors.get(t["team_id"], 0.0), 1),
         "wins": round(t["exp_wins"], 2),
+        "playoffs": round(t["p_playoffs"], 4),
     } for tid, t in ((t["team_id"], t) for t in result["teams"])}
 
 
@@ -73,9 +79,14 @@ def moved(hist: dict, tick: dict, at: int) -> bool:
     if at - hist["at"][-1] >= HEARTBEAT_SECONDS:
         return True
     ev = hist["series"]["ev"]
+    odds = hist["series"].get("playoffs", {})
     for tid, vals in tick.items():
         prev = ev.get(str(tid))
         if not prev or abs(vals["ev"] - prev[-1]) >= MOVE_USD:
+            return True
+        was = odds.get(str(tid))
+        if was and was[-1] is not None and \
+                abs(vals["playoffs"] - was[-1]) >= MOVE_PLAYOFF:
             return True
     return False
 
