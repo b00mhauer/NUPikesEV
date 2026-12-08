@@ -158,16 +158,6 @@ section{margin-bottom:12px;}
 .crows th.pl{text-align:right;padding-right:5px;}
 .crows tr:nth-child(even) td{background:color-mix(in srgb,var(--text-primary) 4%,transparent);}
 .crows .mv{font-size:var(--fs-tiny);}
-.pathpick{width:100%;background:var(--surface-2);color:var(--text-primary);
-  border:var(--border);border-radius:var(--radius);padding:7px 8px;
-  font-family:var(--font-mono);font-size:var(--fs-body);}
-.pathodds{font-family:var(--font-mono);font-size:var(--fs-mega);line-height:1.1;
-  padding:10px 0 0;font-variant-numeric:tabular-nums;}
-.pathodds .lab{display:block;font-size:var(--fs-tiny);color:var(--text-muted);
-  letter-spacing:.08em;}
-.pathtext{color:var(--text-secondary);font-size:var(--fs-body);line-height:1.6;
-  margin:6px 0 0;}
-.pathtext b{color:var(--text-primary);}
 .chatcol{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:6px 0 8px;}
 .chead{font-size:var(--fs-tiny);color:var(--up);letter-spacing:.08em;
   padding-bottom:4px;border-bottom:1px solid var(--grid);}
@@ -245,6 +235,32 @@ section{margin-bottom:12px;}
 .odds .oe{font-size:8px;dominant-baseline:central;cursor:default;}
 .oddsnote{display:flex;flex-wrap:wrap;gap:4px 16px;padding:4px 2px 0;
   font-size:var(--fs-tiny);color:var(--text-muted);}
+.pwtbl{width:100%;margin-top:10px;}
+.pwtbl th{font-size:var(--fs-tiny);color:var(--text-muted);font-weight:400;
+  text-align:left;padding:3px 5px;white-space:nowrap;}
+.pwtbl th.pt-num,.pwtbl td.pt-num{text-align:right;}
+.pwtbl td{padding:4px 5px;border-top:1px solid var(--grid);
+  font-variant-numeric:tabular-nums;white-space:nowrap;}
+.pwtbl .who b{color:var(--text-primary);font-weight:600;}
+.pwtbl .who .e{margin-right:4px;}
+.pwtbl .opp{color:var(--text-muted);font-size:var(--fs-tiny);}
+.pwtbl .now{color:var(--text-primary);}
+.pwtbl .win{color:var(--up);} .pwtbl .lose{color:var(--down);}
+.pwtbl tr.me td{background:var(--surface-3);}
+.pwtbl .pbar{width:40%;}
+.pwtbl .trk{position:relative;display:block;height:10px;background:var(--surface-2);
+  border:1px solid var(--grid);border-radius:var(--radius);}
+.pwtbl .rng{position:absolute;top:0;bottom:0;background:var(--amber);opacity:.55;}
+.pwtbl .pin{position:absolute;top:-2px;bottom:-2px;width:2px;
+  background:var(--text-primary);}
+.pwtbl .tag span{font-size:var(--fs-tiny);letter-spacing:.06em;padding:1px 5px;
+  border-radius:var(--radius);border:1px solid var(--grid-strong);
+  color:var(--text-secondary);}
+.pwtbl .tag .in{color:var(--up);border-color:var(--up);}
+.pwtbl .tag .out{color:var(--text-muted);}
+.pwtbl .tag .win{color:var(--amber);border-color:var(--amber);}
+.pwtbl .tag .help{color:var(--text-secondary);}
+@media (max-width:520px){.pwtbl .opp,.pwtbl th:nth-child(2){display:none;}}
 .cgtbl{width:100%;}
 .cgtbl th{font-size:var(--fs-tiny);color:var(--text-muted);font-weight:400;
   text-align:left;padding:3px 6px;}
@@ -436,8 +452,9 @@ BODY = """
  </section>
 
  <section class="pt-panel" id="oddspanel" hidden>
-  <header>Playoff odds today<span class="sub" id="oddssub"></span></header>
+  <header>Making the playoffs<span class="sub" id="oddssub"></span></header>
   <div id="odds"></div>
+  <div id="paths"></div>
  </section>
 
  <section class="pt-panel" id="closepanel" hidden>
@@ -454,13 +471,6 @@ BODY = """
   <header>Jack vs Olly<span class="sub" id="agreesub"></span></header>
   <div id="agree"></div>
   <details class="agree-tbl"><summary>table</summary><div id="agreetbl"></div></details>
- </section>
-
- <section class="pt-panel" id="pathpanel" hidden>
-  <header>How they win it<span class="sub">pick a team</span></header>
-  <select id="pathpick" class="pathpick"></select>
-  <div class="pathodds" id="pathodds"></div>
-  <p class="pathtext" id="pathtext"></p>
  </section>
 
  <section class="pt-panel" id="chatpanel" hidden>
@@ -889,9 +899,9 @@ function paint(){
   renderBench(params);
   renderBub(params);
   renderOdds();
+  renderPaths(result);
   renderClose(params);
   renderChats(params);
-  renderPath(result, params);
   renderFirst(result);
   renderCommishRows();
   renderAgree(result);
@@ -1282,165 +1292,6 @@ function renderChats(params){
   el("nowpanel").hidden = false;
 }
 
-/* ---- how they win it -------------------------------------------------------
-   One paragraph per team, BUILT FROM THE SIMULATION rather than written. Every
-   number in the sentence comes out of the same twenty thousand seasons the money
-   table is priced from, so the story cannot drift from the odds beside it -- and
-   nothing here is invented, which is the only way a "storyline" belongs on a
-   page that otherwise reports measurements.
-
-   The decomposition is the point. A title needs two separate things to happen:
-   get into the top four, then win the bracket. Those are very different problems
-   and the single champ% hides which one a team actually has. Jack at 27% is a
-   near-lock who has to convert; Jakes at 0.1% is a man who needs to get in at
-   all. So the paragraph always names both, and the conditional rate
-   (champ / playoffs) is the part that says whether they would be dangerous once
-   they arrive. */
-var PATH_SEL = null;
-
-/* pct() to no decimals turns 99.6% into a flat "100%", which is a promise the
-   simulation never made. Nothing here claims certainty it does not have. */
-function nearly(v){
-  if(v >= 0.995) return "&gt;99%";
-  if(v > 0 && v < 0.005) return "&lt;1%";
-  return pct(v, 0);
-}
-
-function pathStory(t, params, result_n_sims, byId){
-  var W = params.reg_season_weeks, cur = params.current_week;
-  var inOdds = t.p_playoffs, champ = t.p_champ;
-  var given = inOdds > 0.005 ? champ / inOdds : 0;
-  var core = t.core || [], bits = [];
-  var SEMI = [15, 16], FINAL = 17;
-
-  /* --- the engine -----------------------------------------------------------
-     Who actually decides this team's season, by what he is projected to score
-     from here to the final -- not by reputation. */
-  if(core.length){
-    var a = core[0], b = core[1];
-    var sum = core.reduce(function(x, c){ return x + c.total; }, 0);
-    var topShare = sum > 0 ? (a.total + (b ? b.total : 0)) / sum : 0;
-    var perWk = a.total / Math.max(1, (FINAL - cur + 1));
-    bits.push("<b>" + esc(a.name) + "</b> (" + esc(a.pos) + ", " + esc(a.nfl) +
-      ") is the engine at about <b>" + perWk.toFixed(0) + " a week</b>" +
-      (b ? ", and with " + esc(shortName(b.name)) + " he is " +
-           pct(topShare, 0) + " of what this roster scores" : "") + ".");
-    /* Top scorer is a quarterback on essentially every roster, so leading with
-       him makes twelve stories open the same way. Name the best skill player
-       too -- that is the one that actually separates these teams. */
-    var named = [a.name, b ? b.name : ""];
-    var skill = core.filter(function(c){
-      return c.pos !== "QB" && named.indexOf(c.name) < 0; })[0];
-    if(a.pos === "QB" && skill)
-      bits.push("Everyone starts a quarterback though; the piece that separates " +
-        "him is <b>" + esc(skill.name) + "</b> (" + esc(skill.pos) + ", " +
-        esc(skill.nfl) + ").");
-
-    /* Two of the top men on the SAME NFL club is a real risk and a real
-       upside, and it is invisible in any projection total. */
-    if(b && a.nfl && a.nfl === b.nfl)
-      bits.push("Both ride <b>" + esc(a.nfl) + "</b>, so his ceiling and his floor " +
-        "arrive on the same afternoon &mdash; one bad game script takes the pair of them.");
-  }
-
-  /* --- the fantasy schedule still to come ---------------------------------- */
-  var rest = [];
-  (params.weeks || []).forEach(function(wk){
-    if(wk.week < cur || wk.state === "final") return;
-    (wk.matchups || []).forEach(function(m){
-      var foe = m.home === t.team_id ? m.away : (m.away === t.team_id ? m.home : null);
-      if(foe === null) return;
-      var o = byId[foe];
-      if(!o) return;
-      var lv = o.prior_weekly || {};
-      var keys = Object.keys(lv);
-      var avg = keys.length ? keys.reduce(function(x,k){ return x+lv[k]; },0)/keys.length : 0;
-      rest.push({week: wk.week, foe: o, level: avg});
-    });
-  });
-  if(rest.length){
-    rest.sort(function(x, y){ return y.level - x.level; });
-    var worst = rest[0], easiest = rest[rest.length - 1];
-    if(rest.length > 1 && worst.level - easiest.level > 4)
-      bits.push("The road out is <b>" + esc(worst.foe.abbrev) + " in week " +
-        worst.week + "</b> &mdash; the best team left on his card &mdash; with " +
-        esc(easiest.foe.abbrev) + " in week " + easiest.week + " the soft spot.");
-    else
-      bits.push("What is left of his schedule is flat: nobody on it is much " +
-        "better or worse than the rest.");
-  }
-
-  /* --- do the men who matter actually play in the bracket? ----------------- */
-  var byes = [], dips = [];
-  core.forEach(function(c){
-    SEMI.concat([FINAL]).forEach(function(w){
-      var v = (c.wk || {})[String(w)];
-      var opp = (c.opp || {})[String(w)];
-      if(!v && !opp) byes.push(shortName(c.name) + " (wk " + w + ")");
-    });
-    var semiAvg = SEMI.map(function(w){ return (c.wk||{})[String(w)] || 0; })
-                      .reduce(function(x,y){ return x+y; }, 0) / SEMI.length;
-    var base = c.total / Math.max(1, (FINAL - cur + 1));
-    if(base > 6 && semiAvg < base * 0.82)
-      dips.push(shortName(c.name) + " (" + esc(c.nfl) + ")");
-  });
-  if(byes.length)
-    bits.push("The bracket is the problem: <b>" + byes.join(", ") +
-      "</b> on a bye inside it.");
-  else if(dips.length)
-    bits.push("His semifinal weeks look thin for <b>" + dips.join(" and ") +
-      "</b> &mdash; the matchups turn against them in 15 and 16.");
-  else if(core.length){
-    /* NFL byes are over before the bracket starts, so "nobody rests" was true
-       of all twelve and said nothing. Name the actual fixtures instead. */
-    var e = core[0], f15 = (e.opp||{})["15"], f16 = (e.opp||{})["16"],
-        f17 = (e.opp||{})["17"];
-    if(f15 && f17)
-      bits.push("In the bracket, " + esc(e.nfl) + " draws <b>" + esc(f15) +
-        "</b> and <b>" + esc(f16) + "</b> in the semifinal weeks, then <b>" +
-        esc(f17) + "</b> with the Persy on it.");
-  }
-
-  /* --- and only then, the odds --------------------------------------------- */
-  if(champ < 0.005)
-    bits.push("None of which matters yet: the simulation does not find him a " +
-      "title in " + (result_n_sims || 20000).toLocaleString() + " seasons.");
-  else if(inOdds >= 0.9)
-    bits.push("He is <b>" + pct(inOdds, 0) + "</b> to reach the top four, and takes " +
-      "it from there <b>" + pct(given) + "</b> of the time.");
-  else
-    bits.push("He reaches the top four <b>" + pct(inOdds, 0) + "</b> of the time and " +
-      "wins it from there <b>" + pct(given) + "</b> of the time.");
-
-  return bits.join(" ");
-}
-
-function renderPath(result, params){
-  var teams = (result && result.teams) || [];
-  if(!teams.length) return;
-  var sorted = teams.slice().sort(function(a, b){ return b.p_champ - a.p_champ; });
-  if(PATH_SEL === null){
-    var us = sorted.filter(function(t){ return t.is_us; })[0];
-    PATH_SEL = (us || sorted[0]).team_id;
-  }
-  var sel = el("pathpick");
-  sel.innerHTML = sorted.map(function(t){
-    return '<option value="' + t.team_id + '"' +
-      (t.team_id === PATH_SEL ? " selected" : "") + ">" +
-      esc(t.abbrev) + " &middot; " + esc(shortName(t.owner)) +
-      " &middot; " + pct(t.p_champ) + "</option>";
-  }).join("");
-  sel.onchange = function(){ PATH_SEL = +sel.value; renderPath(result, params); };
-
-  var t = sorted.filter(function(x){ return x.team_id === PATH_SEL; })[0] || sorted[0];
-  el("pathodds").innerHTML = '<span class="lab">CHANCE HE WINS THE PERSY</span>' +
-    pct(t.p_champ);
-  var byId = {}; teams.forEach(function(x){ byId[x.team_id] = x; });
-  (params.teams || []).forEach(function(x){
-    byId[x.team_id] = Object.assign({}, byId[x.team_id] || {}, x); });
-  el("pathtext").innerHTML = pathStory(byId[t.team_id] || t, params, result.n_sims, byId);
-  el("pathpanel").hidden = false;
-}
 
 /* ---- a first-time champion -------------------------------------------------
    Seventeen seasons, eight different winners, and five of them are still in the
@@ -2004,6 +1855,81 @@ function renderOdds(){
   el("oddspanel").hidden = false;
 }
 
+/* ---- the path ------------------------------------------------------------
+   Every team's week, reduced to the only two numbers that matter: what the
+   playoff odds become if they win, and what they become if they lose. Both come
+   straight out of the same 15,000 seasons the money table uses -- `stakes` is
+   the sim re-read conditioned on this week's result, so nothing here is a rule
+   anyone typed in. The bar spans lose-to-win, so its LENGTH is how much the
+   week matters and a team with nothing at stake draws nothing.
+
+   Live by construction: paint() runs on every refresh, sixty seconds apart
+   while a week is on, so these redraw as the games go. */
+/* The tag reads the SAME rounded numbers the columns print. Deriving it from
+   the raw probability instead let a team show "win 100%" beside "WIN + HELP",
+   because 0.998 rounds up in the column and fails a 0.999 test in the tag. */
+/* Green means locked in, red means eliminated, and everything in between is
+   left plain. Tinting the middle would be the chart lying about its own
+   precision: 44% and 65% are both "it depends on Sunday". */
+function oddsTint(x){
+  if(x >= 0.995) return "win";
+  if(x <= 0.005) return "lose";
+  return "now";
+}
+
+function pathTag(p, w, l){
+  var rp = Math.round(p * 100), rw = Math.round(w * 100), rl = Math.round(l * 100);
+  if(rp === 100) return ["IN", "in"];
+  if(rp === 0 && rw === 0) return ["OUT", "out"];
+  if(rw === 100) return [rl > 0 ? "WIN = IN" : "MUST WIN", "win"];
+  return ["WIN + HELP", "help"];
+}
+
+function renderPaths(result){
+  var rows = (result.teams || []).slice().filter(function(t){ return t.stakes; });
+  if(!rows.length){ el("paths").innerHTML = ""; return; }
+  var wk = rows[0].stakes.week;
+  var opp = {};
+  (params.weeks || []).forEach(function(W){
+    if(W.week !== wk) return;
+    (W.matchups || []).forEach(function(m){ opp[m.home] = m.away; opp[m.away] = m.home; });
+  });
+  var ab = {};
+  (params.teams || []).forEach(function(t){ ab[t.team_id] = t.abbrev; });
+  var emo = {}, own = (COMMISH && COMMISH.owners) || {};
+  for(var e in own){
+    var sur = String(own[e]).toLowerCase();
+    (params.teams || []).forEach(function(t){
+      if(String(t.owner || "").toLowerCase().indexOf(sur) >= 0) emo[t.team_id] = e;
+    });
+  }
+  rows.sort(function(a, b){ return b.p_playoffs - a.p_playoffs; });
+  var body = rows.map(function(t){
+    var w = t.stakes.playoffs_win, l = t.stakes.playoffs_lose;
+    var lo = Math.min(w, l) * 100, hi = Math.max(w, l) * 100;
+    var tag = pathTag(t.p_playoffs, w, l);
+    var mine = MINE !== null && String(t.team_id) === String(MINE);
+    return '<tr class="pw' + (mine ? " me" : "") + '">' +
+      '<td class="who">' + (emo[t.team_id] ? '<span class="e">' + emo[t.team_id] + '</span>' : "") +
+        '<b>' + esc(t.abbrev) + '</b></td>' +
+      '<td class="opp">v ' + esc(ab[opp[t.team_id]] || "\u2014") + '</td>' +
+      '<td class="pt-num now">' + Math.round(t.p_playoffs * 100) + '%</td>' +
+      '<td class="pbar"><span class="trk">' +
+        '<span class="rng" style="left:' + lo.toFixed(1) + '%;width:' +
+          Math.max(hi - lo, 0.8).toFixed(1) + '%"></span>' +
+        '<span class="pin" style="left:' + (t.p_playoffs * 100).toFixed(1) + '%"></span>' +
+      '</span></td>' +
+      '<td class="pt-num ' + oddsTint(w) + '">' + Math.round(w * 100) + '%</td>' +
+      '<td class="pt-num ' + oddsTint(l) + '">' + Math.round(l * 100) + '%</td>' +
+      '<td class="tag"><span class="' + tag[1] + '">' + tag[0] + '</span></td></tr>';
+  }).join("");
+  el("paths").innerHTML =
+    '<table class="pt-table pwtbl"><thead><tr><th>team</th><th>wk ' + wk + '</th>' +
+    '<th class="pt-num">now</th><th>if lose &rarr; if win</th>' +
+    '<th class="pt-num">win</th><th class="pt-num">lose</th><th></th>' +
+    '</tr></thead><tbody>' + body + '</tbody></table>';
+}
+
 /* ---- close games ----------------------------------------------------------
    A one-score fantasy week is close to a coin flip -- neither manager controls
    which of nine players happens to clear his projection by two points on the
@@ -2475,6 +2401,7 @@ el("close").onclick = function(e){
   if(!b || !params) return;
   closeBand = Number(b.dataset.band);
   renderOdds();
+  renderPaths(result);
   renderClose(params);
 };
 
