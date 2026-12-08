@@ -264,19 +264,28 @@ section{margin-bottom:12px;}
 .calc .gms{display:grid;gap:6px;margin-bottom:10px;
  grid-template-columns:repeat(auto-fit,minmax(190px,1fr));}
 .calc .gm{border:var(--border);border-radius:var(--radius);overflow:hidden;}
-.calc .cs{display:flex;align-items:center;gap:6px;padding:4px 6px;cursor:pointer;
+.calc .cs{display:block;padding:3px 6px 4px;
  background:var(--surface-2);border-bottom:1px solid var(--grid);}
 .calc .gm .cs:last-child{border-bottom:0;}
 .calc .cs.w{background:var(--surface-3);}
-.calc .cs .who{flex:1;display:flex;align-items:center;gap:5px;min-width:0;
+.calc .cs .top{display:flex;align-items:baseline;gap:6px;}
+.calc .cs .who{flex:1;display:flex;align-items:center;gap:5px;min-width:0;cursor:pointer;
  color:var(--text-secondary);font-size:var(--fs-small);}
 .calc .cs.w .who{color:var(--text-primary);}
 .calc .cs.w .who b{color:var(--amber);}
 .calc .cs .who b{font-weight:600;}
-.calc .cs input{width:62px;flex:0 0 auto;text-align:right;font:inherit;
- font-size:var(--fs-small);color:var(--text-primary);background:var(--surface-1);
- border:1px solid var(--grid);border-radius:3px;padding:2px 4px;}
-.calc .cs input:focus{outline:1px solid var(--amber);border-color:var(--amber);}
+.calc .cs .val{font-size:var(--fs-small);color:var(--text-muted);
+ font-variant-numeric:tabular-nums;}
+.calc .cs.w .val{color:var(--text-primary);}
+.calc .cs input[type=range]{-webkit-appearance:none;appearance:none;display:block;
+ width:100%;height:4px;border-radius:2px;margin:4px 0 0;cursor:pointer;}
+.calc .cs input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;
+ width:13px;height:13px;border-radius:50%;background:var(--text-secondary);}
+.calc .cs.w input[type=range]::-webkit-slider-thumb{background:var(--amber);}
+.calc .cs input[type=range]::-moz-range-thumb{width:13px;height:13px;border:0;
+ border-radius:50%;background:var(--text-secondary);}
+.calc .cs.w input[type=range]::-moz-range-thumb{background:var(--amber);}
+.calc .cs input[type=range]:focus-visible{outline:1px solid var(--amber);outline-offset:3px;}
 .calc .bar{display:flex;align-items:center;gap:10px;margin-bottom:8px;
  font-size:var(--fs-tiny);color:var(--text-muted);}
 .calc .bar button{font:inherit;font-size:var(--fs-tiny);color:var(--text-secondary);
@@ -288,6 +297,19 @@ section{margin-bottom:12px;}
 .calc tr.in .ab{color:var(--up);} .calc tr.in .sd{color:var(--up);}
 .calc tr.me td{background:var(--surface-3);}
 .calc .rule{font-size:var(--fs-tiny);color:var(--text-muted);margin-bottom:4px;}
+/* The whole point of this panel is reading it at a glance, which on a phone
+   means not scrolling it. Two games per row and tighter rows bring it from
+   ~900px to a single screen; nothing is dropped, it just stops sprawling. */
+@media (max-width:520px){
+ .calc .gms{grid-template-columns:1fr 1fr;gap:5px;margin-bottom:7px;}
+ .calc .cs{padding:2px 5px 3px;}
+ .calc .cs .who,.calc .cs .val{font-size:var(--fs-tiny);}
+ .calc .cs input[type=range]{height:3px;margin-top:3px;}
+ .calc .bar{margin-bottom:6px;}
+ .calc .rule{margin-bottom:2px;}
+ .calc td,.calc th{padding-top:2px;padding-bottom:2px;}
+ .calc .note{margin-top:5px;padding-left:6px;}
+}
 .calc .note{margin-top:8px;font-size:var(--fs-tiny);color:var(--text-secondary);
  border-left:2px solid var(--amber);padding-left:8px;}
 .calc .note b{color:var(--text-primary);}
@@ -2066,14 +2088,30 @@ function calcStand(wk, games){
 
 function fmtW(w){ return (w % 1) ? w.toFixed(1) : String(w); }
 
+var CALC_LO = 60, CALC_HI = 180;
+
+/* The track carries a tick where the model has that team, so dragging is a
+   move away from a known number rather than a guess into empty space, and the
+   reset button has something visible to put it back to. */
+function calcTrack(proj){
+  var pc = Math.min(100, Math.max(0, (proj - CALC_LO) / (CALC_HI - CALC_LO) * 100));
+  return "background:linear-gradient(90deg,var(--grid) 0 calc(" + pc.toFixed(1) +
+    "% - 1px),var(--text-muted) calc(" + pc.toFixed(1) + "% - 1px) calc(" +
+    pc.toFixed(1) + "% + 1px),var(--grid) calc(" + pc.toFixed(1) + "% + 1px) 100%)";
+}
+
 function calcSide(m, side, emo, win){
   var id = m[side], ab = {};
   (params.teams || []).forEach(function(t){ ab[t.team_id] = t.abbrev; });
+  var proj = m[side + "_proj"];
+  if(proj === undefined || proj === null) proj = m[side + "_points"] || 0;
   return '<div class="cs' + (win ? " w" : "") + '" data-team="' + id + '">' +
-    '<span class="who">' + (emo[id] || "") + "<b>" + esc(ab[id]) + "</b></span>" +
-    '<input type="number" step="0.1" inputmode="decimal" aria-label="' +
-      esc(ab[id]) + ' points" data-sc="' + id + '" value="' +
-      CALC.sc[id].toFixed(1) + '">' +
+    '<div class="top"><span class="who">' + (emo[id] || "") +
+      "<b>" + esc(ab[id]) + "</b></span>" +
+      '<span class="val" data-val="' + id + '">' + CALC.sc[id].toFixed(1) + "</span></div>" +
+    '<input type="range" min="' + CALC_LO + '" max="' + CALC_HI + '" step="0.5" ' +
+      'aria-label="' + esc(ab[id]) + ' points" data-sc="' + id + '" value="' +
+      CALC.sc[id] + '" style="' + calcTrack(proj) + '">' +
     "</div>";
 }
 
@@ -2084,7 +2122,10 @@ function renderCalc(){
   if(!CALC.sc || CALC.wk !== wk || !CALC.dirty){
     CALC.sc = calcDefaults(games); CALC.wk = wk;
   }
-  var emo = emojiMap();
+  var emo = emojiMap(), base = calcBase(wk);
+  games = games.slice().sort(function(x, y){     /* the games that decide it first */
+    return (base.W[y.home] + base.W[y.away]) - (base.W[x.home] + base.W[x.away]);
+  });
   el("calcgames").innerHTML = games.map(function(m){
     var h = CALC.sc[m.home], a = CALC.sc[m.away];
     return '<div class="gm">' + calcSide(m, "home", emo, h > a) +
@@ -2094,8 +2135,9 @@ function renderCalc(){
   if(!CALC.wired){
     CALC.wired = true;
     el("calcgames").addEventListener("click", function(ev){
-      if(ev.target && ev.target.tagName === "INPUT") return;
-      var row = ev.target.closest && ev.target.closest(".cs");
+      var who = ev.target.closest && ev.target.closest(".who");
+      if(!who) return;
+      var row = who.closest(".cs");
       if(!row) return;
       var me = Number(row.getAttribute("data-team"));
       var g = calcGames(CALC.wk).filter(function(m){
@@ -2112,6 +2154,8 @@ function renderCalc(){
       if(!id) return;
       var v = parseFloat(ev.target.value);
       CALC.sc[Number(id)] = isNaN(v) ? 0 : v;
+      var out = el("calcgames").querySelector('[data-val="' + id + '"]');
+      if(out) out.textContent = CALC.sc[Number(id)].toFixed(1);
       CALC.dirty = true; calcPaint(); calcMarkWinners();
       el("calchint").textContent = "your numbers";
     });
@@ -2154,10 +2198,10 @@ function calcPaint(){
   if(rows.length > 4 && rows[3].w === rows[4].w){
     var tied = rows.filter(function(r){ return r.w === rows[3].w; });
     note = '<div class="note">' + tied.length + " teams finish " + fmtW(rows[3].w) +
-      "-" + fmtW(CALC.wk - rows[3].w) + ", so the last seat is decided on points: " +
-      "<b>" + esc(rows[3].ab) + " " + rows[3].pf.toFixed(1) + "</b> over " +
-      esc(rows[4].ab) + " " + rows[4].pf.toFixed(1) + " \u2014 " +
-      (rows[3].pf - rows[4].pf).toFixed(1) + " to spare.</div>";
+      "-" + fmtW(CALC.wk - rows[3].w) + " \u2014 last seat on points: <b>" +
+      esc(rows[3].ab) + " " + rows[3].pf.toFixed(1) + "</b> over " +
+      esc(rows[4].ab) + " " + rows[4].pf.toFixed(1) + ", by " +
+      (rows[3].pf - rows[4].pf).toFixed(1) + ".</div>";
   }
   el("calcout").innerHTML =
     '<div class="rule">four best records make it \u2014 points scored breaks ' +
