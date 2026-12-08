@@ -277,6 +277,8 @@ section{margin-bottom:12px;}
 .calc .cs .val{font-size:var(--fs-small);color:var(--text-muted);
  font-variant-numeric:tabular-nums;}
 .calc .cs.w .val{color:var(--text-primary);}
+.calc .cs .val .dl{font-style:normal;margin-left:4px;color:var(--amber);
+ font-size:var(--fs-tiny);}
 .calc .cs input[type=range]{-webkit-appearance:none;appearance:none;display:block;
  width:100%;height:4px;border-radius:2px;margin:4px 0 0;cursor:pointer;}
 .calc .cs input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;
@@ -2035,7 +2037,7 @@ function emojiMap(){
   return emo;
 }
 
-var CALC = { sc: null, wk: null, dirty: false, wired: false };
+var CALC = { sc: null, proj: null, wk: null, dirty: false, wired: false };
 
 function calcGames(wk){
   return (window.EVSim && EVSim.weekOdds(params, wk)) || [];
@@ -2088,30 +2090,49 @@ function calcStand(wk, games){
 
 function fmtW(w){ return (w % 1) ? w.toFixed(1) : String(w); }
 
-var CALC_LO = 60, CALC_HI = 180;
+/* Sixty either way, not forty: the scenario people actually want to dial up
+   is the blowout that drags a team over the points tiebreak, and PAE needed
+   about +60 on his projection to pass DABR. A slider that cannot reach the
+   question is not worth the pixels. */
+var CALC_SPAN = 60;
 
-/* The track carries a tick where the model has that team, so dragging is a
-   move away from a known number rather than a guess into empty space, and the
-   reset button has something visible to put it back to. */
-function calcTrack(proj){
-  var pc = Math.min(100, Math.max(0, (proj - CALC_LO) / (CALC_HI - CALC_LO) * 100));
+/* Every slider is CENTRED on that team's projection rather than sharing one
+   league-wide scale, so the thumb's position is the only thing it needs to
+   say: left of centre is a team you are marking down, right of centre is one
+   you are marking up, and how far is how much. On a shared 60-180 scale a
+   thumb at the same place meant nothing in particular, and two teams drawn
+   level could be ten points apart in what you were actually claiming. */
+function calcRange(id, proj){
+  var sc = CALC.sc[id];
+  return { lo: Math.min(proj - CALC_SPAN, sc), hi: Math.max(proj + CALC_SPAN, sc) };
+}
+
+function calcTrack(id, proj){
+  var r = calcRange(id, proj);
+  var pc = (proj - r.lo) / (r.hi - r.lo) * 100;
   return "background:linear-gradient(90deg,var(--grid) 0 calc(" + pc.toFixed(1) +
     "% - 1px),var(--text-muted) calc(" + pc.toFixed(1) + "% - 1px) calc(" +
     pc.toFixed(1) + "% + 1px),var(--grid) calc(" + pc.toFixed(1) + "% + 1px) 100%)";
 }
 
+/* the number, plus what you have added to or taken off the model */
+function calcVal(id){
+  var proj = CALC.proj[id], sc = CALC.sc[id], d = sc - proj;
+  return sc.toFixed(1) + (Math.abs(d) < 0.05 ? "" :
+    '<i class="dl">' + (d > 0 ? "+" : "\u2212") + Math.abs(d).toFixed(1) + "</i>");
+}
+
 function calcSide(m, side, emo, win){
   var id = m[side], ab = {};
   (params.teams || []).forEach(function(t){ ab[t.team_id] = t.abbrev; });
-  var proj = m[side + "_proj"];
-  if(proj === undefined || proj === null) proj = m[side + "_points"] || 0;
+  var proj = CALC.proj[id], r = calcRange(id, proj);
   return '<div class="cs' + (win ? " w" : "") + '" data-team="' + id + '">' +
     '<div class="top"><span class="who">' + (emo[id] || "") +
       "<b>" + esc(ab[id]) + "</b></span>" +
-      '<span class="val" data-val="' + id + '">' + CALC.sc[id].toFixed(1) + "</span></div>" +
-    '<input type="range" min="' + CALC_LO + '" max="' + CALC_HI + '" step="0.5" ' +
+      '<span class="val" data-val="' + id + '">' + calcVal(id) + "</span></div>" +
+    '<input type="range" min="' + r.lo + '" max="' + r.hi + '" step="0.5" ' +
       'aria-label="' + esc(ab[id]) + ' points" data-sc="' + id + '" value="' +
-      CALC.sc[id] + '" style="' + calcTrack(proj) + '">' +
+      CALC.sc[id] + '" style="' + calcTrack(id, proj) + '">' +
     "</div>";
 }
 
@@ -2119,6 +2140,7 @@ function renderCalc(){
   var wk = (window.EVSim && EVSim.currentWeek(params.weeks || [])) || null;
   var games = wk ? calcGames(wk) : [];
   if(!games.length){ el("calcpanel").hidden = true; return; }
+  CALC.proj = calcDefaults(games);
   if(!CALC.sc || CALC.wk !== wk || !CALC.dirty){
     CALC.sc = calcDefaults(games); CALC.wk = wk;
   }
@@ -2155,7 +2177,7 @@ function renderCalc(){
       var v = parseFloat(ev.target.value);
       CALC.sc[Number(id)] = isNaN(v) ? 0 : v;
       var out = el("calcgames").querySelector('[data-val="' + id + '"]');
-      if(out) out.textContent = CALC.sc[Number(id)].toFixed(1);
+      if(out) out.innerHTML = calcVal(Number(id));
       CALC.dirty = true; calcPaint(); calcMarkWinners();
       el("calchint").textContent = "your numbers";
     });
