@@ -260,7 +260,49 @@ section{margin-bottom:12px;}
 .pwtbl .tag .out{color:var(--text-muted);}
 .pwtbl .tag .win{color:var(--amber);border-color:var(--amber);}
 .pwtbl .tag .help{color:var(--text-secondary);}
-@media (max-width:520px){.pwtbl .opp,.pwtbl th:nth-child(2){display:none;}}
+/* ---- the calculator ---- */
+.calc .gms{display:grid;gap:6px;margin-bottom:10px;
+ grid-template-columns:repeat(auto-fit,minmax(190px,1fr));}
+.calc .gm{border:var(--border);border-radius:var(--radius);overflow:hidden;}
+.calc .cs{display:flex;align-items:center;gap:6px;padding:4px 6px;cursor:pointer;
+ background:var(--surface-2);border-bottom:1px solid var(--grid);}
+.calc .gm .cs:last-child{border-bottom:0;}
+.calc .cs.w{background:var(--surface-3);}
+.calc .cs .who{flex:1;display:flex;align-items:center;gap:5px;min-width:0;
+ color:var(--text-secondary);font-size:var(--fs-small);}
+.calc .cs.w .who{color:var(--text-primary);}
+.calc .cs.w .who b{color:var(--amber);}
+.calc .cs .who b{font-weight:600;}
+.calc .cs input{width:62px;flex:0 0 auto;text-align:right;font:inherit;
+ font-size:var(--fs-small);color:var(--text-primary);background:var(--surface-1);
+ border:1px solid var(--grid);border-radius:3px;padding:2px 4px;}
+.calc .cs input:focus{outline:1px solid var(--amber);border-color:var(--amber);}
+.calc .bar{display:flex;align-items:center;gap:10px;margin-bottom:8px;
+ font-size:var(--fs-tiny);color:var(--text-muted);}
+.calc .bar button{font:inherit;font-size:var(--fs-tiny);color:var(--text-secondary);
+ background:var(--surface-2);border:var(--border);border-radius:var(--radius);
+ padding:2px 8px;cursor:pointer;letter-spacing:.06em;text-transform:uppercase;}
+.calc .bar button:hover{color:var(--amber);border-color:var(--amber);}
+.calc .cut td{border-bottom:2px solid var(--amber);}
+.calc .sd{color:var(--text-muted);width:1%;white-space:nowrap;}
+.calc tr.in .ab{color:var(--up);} .calc tr.in .sd{color:var(--up);}
+.calc tr.me td{background:var(--surface-3);}
+.calc .rule{font-size:var(--fs-tiny);color:var(--text-muted);margin-bottom:4px;}
+.calc .note{margin-top:8px;font-size:var(--fs-tiny);color:var(--text-secondary);
+ border-left:2px solid var(--amber);padding-left:8px;}
+.calc .note b{color:var(--text-primary);}
+.pwtbl .tag i{font-style:normal;}
+.pwtbl .tag .sm{display:none;}
+/* 400px of table in a 390px phone pushed the whole PAGE sideways -- the header
+   and every panel below it scrolled with it. The tag column was the overflow,
+   so on a narrow screen it loses its long wording and the bar gives up width. */
+@media (max-width:520px){
+ .pwtbl .opp,.pwtbl th:nth-child(2){display:none;}
+ .pwtbl .tag .lg{display:none;} .pwtbl .tag .sm{display:inline;}
+ .pwtbl .tag span{letter-spacing:.03em;padding:1px 3px;}
+ .pwtbl .pbar{width:26%;}
+ .pwtbl td,.pwtbl th{padding-left:3px;padding-right:3px;}
+}
 .cgtbl{width:100%;}
 .cgtbl th{font-size:var(--fs-tiny);color:var(--text-muted);font-weight:400;
   text-align:left;padding:3px 6px;}
@@ -455,6 +497,16 @@ BODY = """
   <header>Making the playoffs<span class="sub" id="oddssub"></span></header>
   <div id="odds"></div>
   <div id="paths"></div>
+ </section>
+
+ <section class="pt-panel calc" id="calcpanel" hidden>
+  <header>Run it yourself<span class="sub" id="calcsub"></span></header>
+  <div class="bar">
+   <button type="button" id="calcreset">back to projections</button>
+   <span id="calchint"></span>
+  </div>
+  <div class="gms" id="calcgames"></div>
+  <div id="calcout"></div>
  </section>
 
  <section class="pt-panel" id="closepanel" hidden>
@@ -900,6 +952,7 @@ function paint(){
   renderBub(params);
   renderOdds();
   renderPaths(result);
+  renderCalc();
   renderClose(params);
   renderChats(params);
   renderFirst(result);
@@ -1879,10 +1932,10 @@ function oddsTint(x){
 
 function pathTag(p, w, l){
   var rp = Math.round(p * 100), rw = Math.round(w * 100), rl = Math.round(l * 100);
-  if(rp === 100) return ["IN", "in"];
-  if(rp === 0 && rw === 0) return ["OUT", "out"];
-  if(rw === 100) return [rl > 0 ? "WIN = IN" : "MUST WIN", "win"];
-  return ["WIN + HELP", "help"];
+  if(rp === 100) return ["IN", "in", "IN"];
+  if(rp === 0 && rw === 0) return ["OUT", "out", "OUT"];
+  if(rw === 100) return [rl > 0 ? "WIN = IN" : "MUST WIN", "win", "WIN"];
+  return ["WIN + HELP", "help", "HELP"];
 }
 
 function renderPaths(result){
@@ -1921,13 +1974,197 @@ function renderPaths(result){
       '</span></td>' +
       '<td class="pt-num ' + oddsTint(w) + '">' + Math.round(w * 100) + '%</td>' +
       '<td class="pt-num ' + oddsTint(l) + '">' + Math.round(l * 100) + '%</td>' +
-      '<td class="tag"><span class="' + tag[1] + '">' + tag[0] + '</span></td></tr>';
+      '<td class="tag"><span class="' + tag[1] + '">' +
+        '<i class="lg">' + tag[0] + '</i><i class="sm">' + tag[2] + '</i>' +
+      '</span></td></tr>';
   }).join("");
   el("paths").innerHTML =
     '<table class="pt-table pwtbl"><thead><tr><th>team</th><th>wk ' + wk + '</th>' +
     '<th class="pt-num">now</th><th>if lose &rarr; if win</th>' +
     '<th class="pt-num">win</th><th class="pt-num">lose</th><th></th>' +
     '</tr></thead><tbody>' + body + '</tbody></table>';
+}
+
+/* ---- run it yourself ------------------------------------------------------
+   The table above gives the odds. This answers the question that always comes
+   next: fine, but HOW. Six games, twelve scores, and the bylaws' seeding rule
+   applied exactly as section 5 writes it -- four best records, points scored
+   breaks the tie. Change a number, watch the bracket move.
+
+   The input is SCORES, not winners, and that is the whole point. Pick the
+   winners of all six games this week and you still have not answered it: four
+   teams can finish 8-6, and the last seat is then decided on total points, not
+   on anything anybody won. A winner-only calculator cannot express that, which
+   in this particular week means it would be wrong more often than right. Give
+   it scores and both halves of the rule fall out of the same numbers.
+
+   Prefilled from the model's own projections, and from the live score once a
+   game is under way, so the starting position is always the real one. It
+   follows the refresh until the moment somebody edits a cell -- after that the
+   numbers are theirs and the page stops overwriting them. */
+function emojiMap(){
+  var emo = {}, own = (COMMISH && COMMISH.owners) || {};
+  for(var e in own){
+    var sur = String(own[e]).toLowerCase();
+    (params.teams || []).forEach(function(t){
+      if(String(t.owner || "").toLowerCase().indexOf(sur) >= 0) emo[t.team_id] = e;
+    });
+  }
+  return emo;
+}
+
+var CALC = { sc: null, wk: null, dirty: false, wired: false };
+
+function calcGames(wk){
+  return (window.EVSim && EVSim.weekOdds(params, wk)) || [];
+}
+
+/* record and points carried in from every week already in the books */
+function calcBase(wk){
+  var W = {}, PF = {};
+  (params.teams || []).forEach(function(t){ W[t.team_id] = 0; PF[t.team_id] = 0; });
+  (params.weeks || []).forEach(function(w){
+    if(w.week >= wk || w.state !== "final") return;
+    (w.matchups || []).forEach(function(m){
+      PF[m.home] += m.home_points; PF[m.away] += m.away_points;
+      if(m.home_points > m.away_points) W[m.home] += 1;
+      else if(m.away_points > m.home_points) W[m.away] += 1;
+      else { W[m.home] += 0.5; W[m.away] += 0.5; }
+    });
+  });
+  return { W: W, PF: PF };
+}
+
+function calcDefaults(games){
+  var sc = {};
+  games.forEach(function(m){
+    ["home", "away"].forEach(function(side){
+      var v = m[side + "_proj"];
+      if(v === undefined || v === null) v = m[side + "_points"] || 0;
+      sc[m[side]] = Math.round(v * 10) / 10;
+    });
+  });
+  return sc;
+}
+
+function calcStand(wk, games){
+  var base = calcBase(wk), W = {}, PF = {}, k;
+  for(k in base.W){ W[k] = base.W[k]; PF[k] = base.PF[k]; }
+  games.forEach(function(m){
+    var h = CALC.sc[m.home], a = CALC.sc[m.away];
+    PF[m.home] += h; PF[m.away] += a;
+    if(h > a) W[m.home] += 1;
+    else if(a > h) W[m.away] += 1;
+    else { W[m.home] += 0.5; W[m.away] += 0.5; }
+  });
+  var rows = (params.teams || []).map(function(t){
+    return { id: t.team_id, ab: t.abbrev, w: W[t.team_id], pf: PF[t.team_id] };
+  });
+  rows.sort(function(x, y){ return (y.w - x.w) || (y.pf - x.pf); });
+  return rows;
+}
+
+function fmtW(w){ return (w % 1) ? w.toFixed(1) : String(w); }
+
+function calcSide(m, side, emo, win){
+  var id = m[side], ab = {};
+  (params.teams || []).forEach(function(t){ ab[t.team_id] = t.abbrev; });
+  return '<div class="cs' + (win ? " w" : "") + '" data-team="' + id + '">' +
+    '<span class="who">' + (emo[id] || "") + "<b>" + esc(ab[id]) + "</b></span>" +
+    '<input type="number" step="0.1" inputmode="decimal" aria-label="' +
+      esc(ab[id]) + ' points" data-sc="' + id + '" value="' +
+      CALC.sc[id].toFixed(1) + '">' +
+    "</div>";
+}
+
+function renderCalc(){
+  var wk = (window.EVSim && EVSim.currentWeek(params.weeks || [])) || null;
+  var games = wk ? calcGames(wk) : [];
+  if(!games.length){ el("calcpanel").hidden = true; return; }
+  if(!CALC.sc || CALC.wk !== wk || !CALC.dirty){
+    CALC.sc = calcDefaults(games); CALC.wk = wk;
+  }
+  var emo = emojiMap();
+  el("calcgames").innerHTML = games.map(function(m){
+    var h = CALC.sc[m.home], a = CALC.sc[m.away];
+    return '<div class="gm">' + calcSide(m, "home", emo, h > a) +
+      calcSide(m, "away", emo, a > h) + "</div>";
+  }).join("");
+  el("calcsub").textContent = "week " + wk;
+  if(!CALC.wired){
+    CALC.wired = true;
+    el("calcgames").addEventListener("click", function(ev){
+      if(ev.target && ev.target.tagName === "INPUT") return;
+      var row = ev.target.closest && ev.target.closest(".cs");
+      if(!row) return;
+      var me = Number(row.getAttribute("data-team"));
+      var g = calcGames(CALC.wk).filter(function(m){
+        return m.home === me || m.away === me; })[0];
+      if(!g) return;
+      var other = g.home === me ? g.away : g.home;
+      if(CALC.sc[me] <= CALC.sc[other]){            /* click a side to win it */
+        var t = CALC.sc[me]; CALC.sc[me] = CALC.sc[other]; CALC.sc[other] = t;
+      }
+      CALC.dirty = true; renderCalc();
+    });
+    el("calcgames").addEventListener("input", function(ev){
+      var id = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-sc");
+      if(!id) return;
+      var v = parseFloat(ev.target.value);
+      CALC.sc[Number(id)] = isNaN(v) ? 0 : v;
+      CALC.dirty = true; calcPaint(); calcMarkWinners();
+      el("calchint").textContent = "your numbers";
+    });
+    el("calcreset").addEventListener("click", function(){
+      CALC.dirty = false; renderCalc();
+    });
+  }
+  el("calchint").textContent = CALC.dirty ? "your numbers" : "model projections";
+  calcPaint();
+  el("calcpanel").hidden = false;
+}
+
+/* repaint only the won/lost highlight, so typing never rebuilds the input
+   the cursor is sitting in */
+function calcMarkWinners(){
+  calcGames(CALC.wk).forEach(function(m){
+    [[m.home, m.away], [m.away, m.home]].forEach(function(pair){
+      var cs = el("calcgames").querySelector('.cs[data-team="' + pair[0] + '"]');
+      if(cs) cs.className = "cs" + (CALC.sc[pair[0]] > CALC.sc[pair[1]] ? " w" : "");
+    });
+  });
+}
+
+function calcPaint(){
+  var games = calcGames(CALC.wk);
+  if(!games.length) return;
+  var rows = calcStand(CALC.wk, games), emo = emojiMap();
+  var body = rows.map(function(r, i){
+    var inn = i < 4, mine = MINE !== null && String(r.id) === String(MINE);
+    return '<tr class="' + (inn ? "in" : "") + (mine ? " me" : "") +
+      (i === 3 ? " cut" : "") + '">' +
+      '<td class="sd">' + (i + 1) + "</td>" +
+      '<td class="ab">' + (emo[r.id] ? '<span class="e">' + emo[r.id] + "</span> " : "") +
+        "<b>" + esc(r.ab) + "</b></td>" +
+      '<td class="pt-num">' + fmtW(r.w) + "-" + fmtW(CALC.wk - r.w) + "</td>" +
+      '<td class="pt-num">' + r.pf.toFixed(1) + "</td>" +
+      '<td class="pt-num">' + (inn ? "IN" : "") + "</td></tr>";
+  }).join("");
+  var note = "";
+  if(rows.length > 4 && rows[3].w === rows[4].w){
+    var tied = rows.filter(function(r){ return r.w === rows[3].w; });
+    note = '<div class="note">' + tied.length + " teams finish " + fmtW(rows[3].w) +
+      "-" + fmtW(CALC.wk - rows[3].w) + ", so the last seat is decided on points: " +
+      "<b>" + esc(rows[3].ab) + " " + rows[3].pf.toFixed(1) + "</b> over " +
+      esc(rows[4].ab) + " " + rows[4].pf.toFixed(1) + " \u2014 " +
+      (rows[3].pf - rows[4].pf).toFixed(1) + " to spare.</div>";
+  }
+  el("calcout").innerHTML =
+    '<div class="rule">four best records make it \u2014 points scored breaks ' +
+    'every tie (bylaws \u00a75)</div>' +
+    '<table class="pt-table"><thead><tr><th class="sd"></th><th>team</th>' +
+    '<th class="pt-num">rec</th><th class="pt-num">points</th>' +
+    '<th class="pt-num"></th></tr></thead><tbody>' + body + "</tbody></table>" + note;
 }
 
 /* ---- close games ----------------------------------------------------------
@@ -2402,6 +2639,7 @@ el("close").onclick = function(e){
   closeBand = Number(b.dataset.band);
   renderOdds();
   renderPaths(result);
+  renderCalc();
   renderClose(params);
 };
 
