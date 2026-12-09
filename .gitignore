@@ -11,3 +11,6 @@ data/wire_levels.json
 # Same deal: four requests, cached six hours, cheap to refetch on a fresh
 # runner. Unlike espn_weekly.json it does NOT need to ride back into the repo.
 data/bench_line.json
+
+# cached ESPN athlete id -> name map, rebuilt by scripts/odds_board.py
+data/nfl_athletes.json
