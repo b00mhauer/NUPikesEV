@@ -235,7 +235,31 @@
         } : null
       };
     });
-    return { n_sims: nSims, seed: seed || 20260101, teams: out };
+    /* Once the bracket is under way the simulated playoffs are guesswork about
+       a thing that is already happening: the seeds are settled and half the
+       semi-final is on the board. Reprice those four off the real bracket so
+       the money table, the title odds and the EV all agree with the scoreboard
+       rather than with a pre-kick draw out of the prior. */
+    var live = bracketPlaces({
+      teams: teams, sigma: params.sigma, tau_prior: params.tau_prior,
+      weeks: params.weeks, reg_season_weeks: regWeeks,
+      current_week: params.current_week, playoff_round_weeks: params.playoff_round_weeks
+    }, params.bracket, !!freezeLive);
+    if (live) {
+      out.forEach(function (t) {
+        var pl = live.places[t.team_id];
+        if (!pl) return;
+        var ev = 0;
+        for (var i = 0; i < 4; i++) ev += pl[i] * (payout[String(i + 1)] || 0);
+        t.p_place = pl.concat(new Array(Math.max(0, T - 4)).fill(0));
+        t.p_champ = pl[0];
+        t.p_money = pl[0] + pl[1];
+        t.p_playoffs = 1;
+        t.ev_usd = ev;
+      });
+    }
+    return { n_sims: nSims, seed: seed || 20260101, teams: out,
+             bracket: live || null };
   }
 
   /* ---- ESPN -> week states (mirror of evmodel/espn_live.py) ---- */
@@ -405,8 +429,170 @@
     });
   }
 
+  /* ---- the bracket ----------------------------------------------------
+     The regular season stops at week 14, so everything above lives outside
+     `plan` and the old code simply drew the playoffs out of the prior -- the
+     championship odds sat frozen at their pre-kick values all weekend while
+     the actual semi-finals were being played. This reads the real bracket.
+
+     ESPN's matchup period 15 spans NFL weeks 15 AND 16 (the two-week semi),
+     and period 16 is the one-week final, so a period's running total IS the
+     aggregate the round is decided on. `totalProjectedPoints` covers only the
+     scoring period in progress, so a semi-finalist's finishing total is this
+     round's points so far, plus the rest of week 15, plus all of week 16. */
+  function buildBracket(matchup, proTeams, params, nowMs) {
+    var ko = kickoffs(proTeams), lineups = {};
+    (params.teams || []).forEach(function (t) { lineups[t.team_id] = t.lineup_now || []; });
+    var period = params.reg_season_weeks || REG_SEASON_WEEKS;
+
+    function side(m, which, scoringWeek) {
+      var team = m[which];
+      if (!team || !team.teamId) return null;
+      var projTotal = 0, unplayed = 0;
+      (lineups[team.teamId] || []).forEach(function (p) {
+        var played = playedFraction(ko[p.pro_team + ":" + scoringWeek], nowMs);
+        projTotal += p.proj;
+        unplayed += p.proj * (1 - played);
+      });
+      var live = team.totalPointsLive;
+      var points = Number(live === undefined || live === null ? team.totalPoints : live) || 0;
+      /* totalProjectedPoints is the PREGAME projection and never moves: once a
+         side's week is over ESPN still reports what it was expected to score,
+         not what it did. Pricing a finished week off it credits a team that
+         underperformed with points it never scored -- it had Brabston on 113.8
+         with his slate complete on 79.4. totalProjectedPointsLive converges to
+         the real total as games finish, so prefer it, and fall back to what is
+         banked plus whatever has yet to kick off. */
+      var projLive = team.totalProjectedPointsLive;
+      var proj = (projLive === undefined || projLive === null)
+        ? (points + unplayed) : Number(projLive);
+      return {
+        team: team.teamId,
+        points: points,
+        proj: proj || points,
+        frac: projTotal > 0 ? unplayed / projTotal : 0
+      };
+    }
+
+    var rounds = {};
+    (matchup.schedule || []).forEach(function (m) {
+      if (m.playoffTierType !== "WINNERS_BRACKET") return;
+      var mp = m.matchupPeriodId;
+      if (mp <= period) return;
+      /* round 1 is the two-week semi, so its second NFL week is the one that
+         is live once week 15 is done; use the latest period we have scores in */
+      var scoringWeek = params.current_week || period + 1;
+      var h = side(m, "home", scoringWeek), a = side(m, "away", scoringWeek);
+      if (!h || !a) return;
+      (rounds[mp] = rounds[mp] || []).push({
+        home: h, away: a,
+        done: (m.winner || "UNDECIDED") !== "UNDECIDED",
+        winner: m.winner
+      });
+    });
+    var ids = Object.keys(rounds).map(Number).sort(function (x, y) { return x - y; });
+    return ids.length ? { periods: ids, rounds: rounds, first: ids[0] } : null;
+  }
+
+  /* Weeks of fresh football still owed to a team in a bracket round: the semi
+     is two, the final is one, less whatever is already on the board. */
+  function roundWeeks(params, periodId, bracket) {
+    var lengths = params.playoff_round_weeks || { "1": 2, "2": 1 };
+    var round = periodId - bracket.first + 1;
+    return Number(lengths[String(round)] || (round === 1 ? 2 : 1));
+  }
+
+  /* Odds for one bracket round, conditioned on what is already scored.
+     Returns the live totals the page shows plus each side's win probability. */
+  function bracketOdds(params, bracket, periodId, freeze) {
+    if (!bracket) return [];
+    var post = posterior(params), byId = {};
+    params.teams.forEach(function (t) { byId[t.team_id] = t; });
+    var s2 = params.sigma * params.sigma;
+    var weeks = roundWeeks(params, periodId, bracket);
+
+    return (bracket.rounds[periodId] || []).map(function (g) {
+      var mu = {}, sd = {}, out = { state: g.done ? "final" : "live" };
+      ["home", "away"].forEach(function (which) {
+        var s = g[which], t = byId[s.team], v = post[s.team].var_;
+        var prior = t.prior_playoff + post[s.team].shift;
+        /* `freeze` reprices the round as it stood before this week kicked off,
+           which is what the page diffs against to show the day's swing */
+        var live = freeze ? 0 : Math.min(1, Math.max(0, s.frac));
+        /* the scoring period in progress: its projection, with the spread of
+           whatever share of the lineup has yet to kick off */
+        var m = freeze ? prior : s.proj;
+        var variance = (s2 + v) * (freeze ? 1 : live);
+        /* every later week of the round is a full draw off the playoff prior */
+        var rest = Math.max(0, weeks - 1);
+        m += rest * prior;
+        variance += rest * (s2 + v);
+        if (g.done && !freeze) { m = s.points; variance = 0; }
+        mu[which] = m; sd[which] = Math.sqrt(variance);
+        out[which] = s.team;
+        out[which + "_points"] = s.points;
+        out[which + "_proj"] = m;
+      });
+      var sp = Math.sqrt(sd.home * sd.home + sd.away * sd.away);
+      out.p_home = sp > 0 ? normalCdf((mu.home - mu.away) / sp)
+                          : (mu.home > mu.away ? 1 : (mu.home < mu.away ? 0 : 0.5));
+      out.weeks = weeks;
+      return out;
+    });
+  }
+
+  /* Where the four of them finish, off the live bracket: win your semi and the
+     final is for the title, lose it and you play off for third. Analytic
+     rather than simulated -- two rounds of two teams needs no sims, and it
+     keeps the number steady between refreshes instead of jittering.
+
+     Returns p_place[team] = [1st, 2nd, 3rd, 4th], which the money table needs
+     whole: the championship share is not the only one that pays. */
+  function bracketPlaces(params, bracket, freeze) {
+    if (!bracket) return null;
+    var post = posterior(params), byId = {};
+    params.teams.forEach(function (t) { byId[t.team_id] = t; });
+    var s2 = params.sigma * params.sigma;
+    var semis = bracketOdds(params, bracket, bracket.first, freeze);
+    if (semis.length !== 2) return null;
+
+    /* one more week of football decides both the final and the third-place game */
+    function edge(x, y) {
+      var mx = byId[x].prior_playoff + post[x].shift;
+      var my = byId[y].prior_playoff + post[y].shift;
+      var sp = Math.sqrt(2 * s2 + post[x].var_ + post[y].var_);
+      return sp > 0 ? normalCdf((mx - my) / sp) : 0.5;
+    }
+    /* each semi as [winner, probability] over its two possible outcomes */
+    var branches = semis.map(function (g) {
+      return [[g.home, g.p_home], [g.away, 1 - g.p_home]];
+    });
+    var places = {};
+    semis.forEach(function (g) {
+      places[g.home] = [0, 0, 0, 0];
+      places[g.away] = [0, 0, 0, 0];
+    });
+    branches[0].forEach(function (a) {
+      branches[1].forEach(function (b) {
+        var w = a[1] * b[1];                       /* this pair of semi results */
+        var la = a[0] === semis[0].home ? semis[0].away : semis[0].home;
+        var lb = b[0] === semis[1].home ? semis[1].away : semis[1].home;
+        var pFinal = edge(a[0], b[0]), pThird = edge(la, lb);
+        places[a[0]][0] += w * pFinal;       places[a[0]][1] += w * (1 - pFinal);
+        places[b[0]][0] += w * (1 - pFinal); places[b[0]][1] += w * pFinal;
+        places[la][2]   += w * pThird;       places[la][3]   += w * (1 - pThird);
+        places[lb][2]   += w * (1 - pThird); places[lb][3]   += w * pThird;
+      });
+    });
+    var champ = {};
+    Object.keys(places).forEach(function (id) { champ[id] = places[id][0]; });
+    return { champ: champ, places: places, semis: semis };
+  }
+
   return { simulate: simulate, posterior: posterior, buildWeeks: buildWeeks,
            overlayLive: overlayLive, kickoffs: kickoffs,
            playedFraction: playedFraction, currentWeek: currentWeek,
-           weekOdds: weekOdds, TEAM_MINUTES: TEAM_MINUTES };
+           weekOdds: weekOdds, buildBracket: buildBracket,
+           bracketOdds: bracketOdds, bracketPlaces: bracketPlaces,
+           TEAM_MINUTES: TEAM_MINUTES };
 });

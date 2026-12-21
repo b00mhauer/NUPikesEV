@@ -483,7 +483,7 @@ BODY = """
  </section>
 
  <section class="pt-panel">
-  <header>Week <span id="wknum"></span><span class="sub" id="wksub"></span></header>
+  <header><span id="wklabel">Week</span> <span id="wknum"></span><span class="sub" id="wksub"></span></header>
   <div class="mu" id="week"></div>
   <div class="book-note" id="booknote"></div>
  </section>
@@ -684,7 +684,11 @@ function proTeams(){
    this is two requests, and only one of them repeats. */
 function pullLive(){
   if(!params.league_id || !params.teams.length) return Promise.resolve();
-  return Promise.all([espn("mMatchupScore", "&scoringPeriodId=" + params.current_week),
+  /* mMatchupScore carries the bracket (playoffTierType) but only the PREGAME
+     projection; mScoreboard carries the live one but no bracket. Ask for both
+     in the one call -- pricing a finished week off the pregame number credits
+     teams with points they did not score. */
+  return Promise.all([espn("mMatchupScore", "&view=mScoreboard&scoringPeriodId=" + params.current_week),
                       proTeams()])
     .then(function(res){
       var sched = res[0], pro = res[1];
@@ -692,6 +696,12 @@ function pullLive(){
       EVSim.overlayLive(params, params.weeks, sched, pro, Date.now());
       params.weeks.forEach(function(w){ baked[w.week] = w.state; });
       params.current_week = EVSim.currentWeek(params.weeks);
+      /* The regular season stops at week 14, so the bracket lives outside the
+         week calendar entirely -- ESPN carries it as its own matchup periods
+         tagged WINNERS_BRACKET. Without this the page sat on "week 14 ·
+         pre-kick" all through the semi-finals. */
+      params.bracket = EVSim.buildBracket(sched, pro, params, Date.now());
+      if(params.bracket) params.current_week = params.bracket.first;
     });
 }
 
@@ -907,9 +917,13 @@ function paint(){
   var live = params.weeks.filter(function(w){ return w.state === "live"; })[0];
   var done = params.weeks.filter(function(w){ return w.state === "final"; }).length;
 
-  el("dot").className = "dot" + (busy ? " warn" : (live ? " on" : ""));
+  var brk = result.bracket;
+  var brkLive = brk && brk.semis.some(function(g){ return g.state !== "final"; });
+  el("dot").className = "dot" + (busy ? " warn" : ((live || brkLive) ? " on" : ""));
   el("phase").textContent = busy ? "refreshing" :
-      (live ? "live · week " + live.week : "week " + params.current_week + " · pre-kick");
+      (brk ? (brkLive ? "live · semifinals" : "semifinals · final")
+           : (live ? "live · week " + live.week
+                   : "week " + params.current_week + " · pre-kick"));
   /* a refresh can finish inside a second, so "just now" is the only way a tap
      visibly lands */
   var age = lastOk ? (Date.now() - new Date(lastOk).getTime()) : null;
@@ -921,8 +935,13 @@ function paint(){
 
   paintHero(teams);
 
-  el("moneysub").textContent = done + " of " + params.reg_season_weeks + " weeks played · " +
-      (SIMS/1000) + "k seasons";
+  /* Once the bracket starts, "14 of 14 weeks played" is the least interesting
+     true thing on the panel: these four numbers now come off the live
+     semi-final, not off simulated seasons. */
+  el("moneysub").textContent = brk
+      ? "final four \u00b7 priced off the live bracket"
+      : done + " of " + params.reg_season_weeks + " weeks played \u00b7 " +
+        (SIMS/1000) + "k seasons";
 
   el("money").innerHTML = teams.map(function(t){
     var sw = baseline ? t.ev_usd - byId(baseline, t.team_id).ev_usd : sinceWeekStart(t.team_id);
@@ -988,13 +1007,44 @@ function paint(){
       '<span class="pct">' + pct(t.p_shame) + '</span></div>';
   }).join("");
 
+  var names = {}; params.teams.forEach(function(t){ names[t.team_id] = t.abbrev; });
+  var note = el("booknote");
+
+  /* ---- the bracket, once the regular season is done -------------------
+     The semi-final is two NFL weeks added together and the final is one, so
+     a half-played semi is a running aggregate, not a result: a side can be
+     eighty points up and still be closer to a coin flip than it looks. The
+     panel shows what is banked and what the pair is projected to finish on,
+     so the price and the scoreboard can be read against each other. */
+  if (brk) {
+    var round = brk.semis[0].weeks;
+    el("wklabel").textContent = round > 1 ? "Semifinals" : "Final";
+    el("wknum").textContent = "";
+    el("wksub").textContent = brkLive ? "live" :
+      (brk.semis.every(function(g){ return g.state === "final"; }) ? "final" : "projected");
+    if (note) note.textContent = "NFL weeks " + params.bracket.first + "\u2013" +
+      (params.bracket.first + round - 1) + " added together \u00b7 fair odds, the two sides add to 100%";
+    el("week").innerHTML = brk.semis.map(function(g){
+      var hw = g.p_home >= 0.5;
+      var side = function(which, win){
+        return '<span class="' + (win ? "win" : "lose") + '">' +
+          esc(names[g[which]]) + " " + g[which + "_points"].toFixed(1) + "</span>" +
+          (g.state === "final" ? "" : "<small>proj " + g[which + "_proj"].toFixed(0) + "</small>");
+      };
+      return '<div class="m"><span class="side">' + side("away", !hw) + '</span>' +
+        '<span class="odds">' + (hw ? "" : "\u25c2 ") + pct(Math.max(g.p_home, 1-g.p_home), 0) +
+          (hw ? " \u25b8" : "") + '</span>' +
+        '<span class="side r">' + side("home", hw) + '</span>' +
+        '<span class="swingline">winner plays for the <b>$1,400</b></span></div>';
+    }).join("");
+  } else {
+
   var wk = live ? live.week : params.current_week;
+  el("wklabel").textContent = "Week";
   el("wknum").textContent = wk;
   el("wksub").textContent = live ? "live" : (baked[wk] === "final" ? "final" : "projected");
-  var note = el("booknote");
   if (note) note.textContent = baked[wk] === "final" ? ""
     : "fair odds \u2014 no juice, so the two sides add to 100%";
-  var names = {}; params.teams.forEach(function(t){ names[t.team_id] = t.abbrev; });
   el("week").innerHTML = EVSim.weekOdds(params, wk).map(function(m){
     var hw = m.p_home >= 0.5;
     var score = function(side, win){
@@ -1018,6 +1068,7 @@ function paint(){
       (stake >= 1 ? '<span class="swingline">worth <b>$' +
         Math.round(stake).toLocaleString() + '</b> to the winner</span>' : "") + '</div>';
   }).join("");
+  }
 
   paintMovers(teams);
   paintTicker(teams);

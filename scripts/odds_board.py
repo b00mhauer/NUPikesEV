@@ -68,6 +68,173 @@ def posterior(params):
     return out
 
 
+GAME_MS = 3 * 60 * 60 * 1000          # a football game, start to whistle
+
+
+def kickoffs(pro):
+    """{proTeamId:week -> kickoff in epoch ms}, from ESPN's pro schedule."""
+    out = {}
+    for t in (((pro or {}).get("settings") or {}).get("proTeams") or []):
+        for wk, games in (t.get("proGamesByScoringPeriod") or {}).items():
+            for g in (games or []):
+                if g.get("date"):
+                    out[f"{t['id']}:{int(wk)}"] = float(g["date"])
+    return out
+
+
+def unplayed_share(team, kick, week, now_ms=None):
+    """Share of a roster's projected points whose games have yet to be played.
+
+    Not the same thing as the share of its projection it has yet to score: a
+    team can be eighty points short of its projection with every player's game
+    already over, and pricing that as "still to come" hands it variance it has
+    not got. Mirrors playedFraction() in ev_sim.js so the page and the board
+    put the same number on the same game.
+    """
+    if now_ms is None:
+        now_ms = __import__("time").time() * 1000
+    total = left = 0.0
+    for p in (team.get("lineup_now") or []):
+        proj = float(p.get("proj") or 0)
+        ko = kick.get(f"{p.get('pro_team')}:{week}")
+        if not ko:
+            played = 1.0                       # bye, or a kickoff we don't know
+        elif now_ms <= ko:
+            played = 0.0
+        else:
+            played = min(1.0, (now_ms - ko) / GAME_MS)
+        total += proj
+        left += proj * (1 - played)
+    return (left / total) if total > 0 else 0.0
+
+
+def live_projection(side, points, left):
+    """What a side is now expected to finish the scoring period on.
+
+    ESPN ships two projections and only one of them is alive. `totalProjected
+    Points` is the PREGAME forecast and never moves, so a side whose slate is
+    over still reads as what it was expected to score rather than what it did
+    -- it had a semi-finalist on 113.8 with his week complete on 79.4, handing
+    him 34 points he never scored. `totalProjectedPointsLive` converges to the
+    real total as games finish. Without it, banked plus the share still to
+    kick off is the honest answer.
+    """
+    pl = side.get("totalProjectedPointsLive")
+    if pl is not None:
+        return float(pl) or points
+    return points + left * float(side.get("totalProjectedPoints") or 0)
+
+
+def bracket_odds(params):
+    """Price the playoff bracket off the live scoreboard.
+
+    The regular season ends at week 14, after which `model_odds` has no
+    matchups left to simulate and the board's league market goes empty. ESPN
+    carries the bracket as its own matchup periods tagged WINNERS_BRACKET, and
+    a period spans every NFL week of its round -- two for the semi-final, one
+    for the final -- so the running total IS the aggregate the round is decided
+    on. A side's finishing total is what is banked, plus the rest of the week
+    in progress, plus a full draw for each week of the round still to come.
+
+    Returns (games, champ) in the same shape model_odds gives, so the board
+    and the page stay interchangeable.
+    """
+    import numpy as np
+    base = params.get("read_base")
+    if not base or not params.get("league_id"):
+        return [], {}
+    # mMatchupScore carries the bracket but only the PREGAME projection;
+    # mScoreboard carries the live one but no bracket. Both, in one call.
+    url = (f"{base}/seasons/{params['season']}/segments/0/leagues/"
+           f"{params['league_id']}?view=mMatchupScore&view=mScoreboard"
+           f"&scoringPeriodId={params['current_week']}")
+    try:
+        sched = get(url)
+        kick = kickoffs(get(f"{base}/seasons/{params['season']}?view=proTeamSchedules_wl"))
+    except Exception:
+        return [], {}
+
+    post = posterior(params)
+    by_id = {t["team_id"]: t for t in params["teams"]}
+    s2 = params["sigma"] ** 2
+    reg = params["reg_season_weeks"]
+
+    rounds = {}
+    for m in sched.get("schedule", []):
+        if m.get("playoffTierType") != "WINNERS_BRACKET":
+            continue
+        mp = m.get("matchupPeriodId") or 0
+        if mp <= reg:
+            continue
+        sides = {}
+        for which in ("home", "away"):
+            s = m.get(which) or {}
+            tid = s.get("teamId")
+            if tid is None or tid not in by_id:
+                break
+            live = s.get("totalPointsLive")
+            pts = float(s.get("totalPoints") or 0 if live is None else live)
+            left = unplayed_share(by_id[tid], kick, params["current_week"])
+            # totalProjectedPoints is the PREGAME number and never moves, so a
+            # finished week still reads as its forecast rather than its result.
+            # totalProjectedPointsLive converges to the real total; without it,
+            # fall back to what is banked plus what has yet to kick off.
+            proj = live_projection(s, pts, left)
+            sides[which] = {"team": tid, "points": pts, "proj": proj, "left": left}
+        if len(sides) == 2:
+            rounds.setdefault(mp, []).append(
+                (sides, (m.get("winner") or "UNDECIDED") != "UNDECIDED"))
+    if not rounds:
+        return [], {}
+
+    first = min(rounds)
+    # round 1 is the two-week semi-final; every round after it is one week
+    weeks = 2 if first == min(rounds) else 1
+    lengths = params.get("playoff_round_weeks") or {"1": 2, "2": 1}
+
+    def price(period):
+        n = int(lengths.get(str(period - first + 1), 2 if period == first else 1))
+        out = []
+        for sides, done in rounds[period]:
+            mu, sd = {}, {}
+            for which, s in sides.items():
+                tid = s["team"]
+                prior = by_id[tid]["prior_playoff"] + post[tid]["shift"]
+                left = max(0.0, min(1.0, s["left"]))
+                m_ = s["proj"] + max(0, n - 1) * prior
+                var = (s2 + post[tid]["var"]) * (left + max(0, n - 1))
+                if done:
+                    m_, var = s["points"], 0.0
+                mu[which], sd[which] = m_, math.sqrt(var)
+            sp = math.sqrt(sd["home"] ** 2 + sd["away"] ** 2)
+            ph = (0.5 if mu["home"] == mu["away"] else float(mu["home"] > mu["away"])) if sp <= 0 \
+                else float(0.5 * (1 + math.erf((mu["home"] - mu["away"]) / (sp * math.sqrt(2)))))
+            out.append({"h": sides["home"]["team"], "a": sides["away"]["team"],
+                        "ph": round(ph, 4),
+                        "hp": round(sides["home"]["points"], 1),
+                        "ap": round(sides["away"]["points"], 1),
+                        "rd": "semi" if period == first else "final",
+                        "wk": n})
+        return out
+
+    semis = price(first)
+    games = semis + (price(first + 1) if (first + 1) in rounds else [])
+
+    # title odds: win your half, then beat whoever comes out of the other
+    champ = {}
+    if len(semis) == 2:
+        def edge(x, y):
+            mx = by_id[x]["prior_playoff"] + post[x]["shift"]
+            my = by_id[y]["prior_playoff"] + post[y]["shift"]
+            sp = math.sqrt(2 * s2 + post[x]["var"] + post[y]["var"])
+            return 0.5 if sp <= 0 else float(0.5 * (1 + math.erf((mx - my) / (sp * math.sqrt(2)))))
+        branches = [[(g["h"], g["ph"]), (g["a"], 1 - g["ph"])] for g in semis]
+        for me, pm in branches[0] + branches[1]:
+            other = branches[1] if any(me == x for x, _ in branches[0]) else branches[0]
+            champ[me] = round(pm * sum(pf * edge(me, foe) for foe, pf in other), 4)
+    return games, champ
+
+
 def model_odds(params, sims: int = 40000, seed: int = 20260101):
     """Win probability for each remaining matchup, and each team's playoff odds.
 
@@ -253,7 +420,12 @@ def build(skip_props: bool = False):
                 if nm:
                     rostered.setdefault(norm(nm), t["abbrev"])
 
-    fan, ply = model_odds(params)
+    # Past week 14 there is no regular season left to simulate -- the league
+    # market is the bracket, and model_odds would raise on the missing prior.
+    if week > params["reg_season_weeks"]:
+        fan, ply = bracket_odds(params)
+    else:
+        fan, ply = model_odds(params)
     games = nfl_board(week, season)
     athletes = load_athletes()
     board = {

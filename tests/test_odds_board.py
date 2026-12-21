@@ -80,3 +80,74 @@ def test_model_odds_favours_the_better_team_and_sums_to_four_seats():
 def test_playoff_odds_are_probabilities():
     _, ply = ob.model_odds(_league(), sims=2000, seed=11)
     assert all(0.0 <= v <= 1.0 for v in ply.values())
+
+
+# ---- the bracket --------------------------------------------------------
+def test_unplayed_share_counts_games_not_points():
+    """A team short of its projection with every game over has nothing left.
+
+    The tempting shortcut -- (projection - points) / projection -- reads an
+    underperforming roster as one that still has players to come, and hands it
+    variance it does not have. This keys off kickoff times instead.
+    """
+    team = {"lineup_now": [{"pro_team": 1, "proj": 50.0},
+                           {"pro_team": 2, "proj": 50.0}]}
+    hour = 60 * 60 * 1000
+    now = 1_000_000 * hour
+    # both games kicked off four hours ago: nothing left, however badly it went
+    kick = {"1:15": now - 4 * hour, "2:15": now - 4 * hour}
+    assert ob.unplayed_share(team, kick, 15, now) == 0.0
+    # one game not yet started: half the projection is still to come
+    kick = {"1:15": now - 4 * hour, "2:15": now + hour}
+    assert ob.unplayed_share(team, kick, 15, now) == 0.5
+    # one game exactly halfway through a three-hour game
+    kick = {"1:15": now - 4 * hour, "2:15": now - 1.5 * hour}
+    assert abs(ob.unplayed_share(team, kick, 15, now) - 0.25) < 1e-9
+
+
+def test_unplayed_share_treats_unknown_kickoff_as_played():
+    """A bye or a missing kickoff must not invent a game that never happens."""
+    team = {"lineup_now": [{"pro_team": 99, "proj": 20.0}]}
+    assert ob.unplayed_share(team, {}, 15, 0) == 0.0
+
+
+def test_bracket_odds_stays_quiet_without_a_league_to_read():
+    """No read_base, no bracket -- and crucially no exception.
+
+    build() falls through to this for every week past the regular season, so a
+    failure here empties the board's whole league market rather than one game.
+    """
+    assert ob.bracket_odds({"read_base": "", "league_id": 0}) == ([], {})
+    assert ob.bracket_odds({"season": 2026, "league_id": 1}) == ([], {})
+
+
+def test_kickoffs_indexes_by_team_and_week():
+    pro = {"settings": {"proTeams": [
+        {"id": 7, "proGamesByScoringPeriod": {"15": [{"date": 1234.0}], "16": []}},
+        {"id": 9, "proGamesByScoringPeriod": {"15": [{"date": 5678.0}]}},
+    ]}}
+    assert ob.kickoffs(pro) == {"7:15": 1234.0, "9:15": 5678.0}
+
+
+def test_live_projection_never_credits_unscored_points():
+    """The bug this guards: a finished week priced off its pregame forecast.
+
+    Brabston's week-15 slate ended on 79.4 against a pregame projection of
+    113.8. Reading the stale field handed him 34 points he never scored and
+    made him favourite in a semi-final he was losing by 25.
+    """
+    done = {"totalProjectedPoints": 113.8, "totalProjectedPointsLive": 79.4}
+    assert ob.live_projection(done, 79.4, 0.0) == 79.4
+
+    # mid-week: the live field is banked plus what is still to come
+    mid = {"totalProjectedPoints": 108.3, "totalProjectedPointsLive": 125.8}
+    assert ob.live_projection(mid, 118.3, 0.07) == 125.8
+
+
+def test_live_projection_falls_back_to_banked_plus_unplayed():
+    """With no live field, never return more than banked + what has yet to play."""
+    stale = {"totalProjectedPoints": 113.8}
+    # slate over: the pregame number must not leak in
+    assert ob.live_projection(stale, 79.4, 0.0) == 79.4
+    # half the lineup still to kick off
+    assert abs(ob.live_projection(stale, 50.0, 0.5) - (50.0 + 56.9)) < 1e-9
