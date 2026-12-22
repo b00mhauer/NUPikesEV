@@ -464,7 +464,7 @@ BODY = """
 
  <section class="pt-panel hero" id="hero"></section>
 
- <section class="pt-panel">
+ <section class="pt-panel" id="moneypanel">
   <header>The money<span class="sub" id="moneysub"></span></header>
   <table class="pt-table"><thead><tr>
     <th>Team</th><th class="pt-num">EV</th><th class="pt-num">Playoff</th>
@@ -482,7 +482,7 @@ BODY = """
   <div class="bars" id="shame"></div>
  </section>
 
- <section class="pt-panel">
+ <section class="pt-panel" id="weekpanel">
   <header><span id="wklabel">Week</span> <span id="wknum"></span><span class="sub" id="wksub"></span></header>
   <div class="mu" id="week"></div>
   <div class="book-note" id="booknote"></div>
@@ -1017,6 +1017,16 @@ function paint(){
      panel shows what is banked and what the pair is projected to finish on,
      so the price and the scoreboard can be read against each other. */
   if (brk) {
+    /* Through the regular season the money table leads, because the whole
+       league is still in it. In the bracket it is the wrong thing to open
+       with: eight owners are out and read nothing but -$200 and four zeroes,
+       while the thing the league is actually watching -- four teams, two
+       games -- sits below the shame plaque. Lift it to the top for the three
+       weeks it matters; next season it falls back on its own. */
+    var wp = el("weekpanel"), mp = el("moneypanel");
+    if (wp && mp && wp.previousElementSibling !== el("hero")) {
+      mp.parentNode.insertBefore(wp, mp);
+    }
     var round = brk.semis[0].weeks;
     el("wklabel").textContent = round > 1 ? "Semifinals" : "Final";
     el("wknum").textContent = "";
