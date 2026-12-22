@@ -279,6 +279,7 @@ def test_js_engine_matches_python(params):
     for a, b in zip(py, js):
         # independent RNGs, so this is a Monte-Carlo tolerance, not an identity
         assert a["p_champ"] == pytest.approx(b["p_champ"], abs=0.02)
+        assert a["p_money"] == pytest.approx(b["p_money"], abs=0.03)
         assert a["p_shame"] == pytest.approx(b["p_shame"], abs=0.02)
         assert a["p_playoffs"] == pytest.approx(b["p_playoffs"], abs=0.03)
         assert a["ev_usd"] == pytest.approx(b["ev_usd"], abs=45)
@@ -360,3 +361,22 @@ def test_a_finished_week_is_not_a_week_in_play():
         ]}},
     }
     assert espn_live.games_in_play(other, now) is False
+
+
+def test_money_counts_every_place_that_does_not_cost_a_share(params):
+    """"In the money" is read off the payout table, not assumed to be the top two.
+
+    The league plays a third-place game in the final week whose winner gets his
+    buy-in back ($0, against -$200 for fourth), so third pays. Hardcoding the
+    top two put a semi-finalist at 3.2% when better than a third of his
+    outcomes paid him something.
+    """
+    table = params["payout_usd"]
+    paid = [i for i in range(len(table)) if float(table[str(i + 1)]) >= 0]
+    assert paid == [0, 1, 2], "this league pays 1st, 2nd and 3rd"
+
+    for t in season_sim.simulate(params, N, seed=101)["teams"]:
+        assert t["p_money"] == pytest.approx(sum(t["p_place"][i] for i in paid))
+        # and never less than the title odds, nor more than making the bracket
+        assert t["p_money"] >= t["p_champ"] - 1e-9
+        assert t["p_money"] <= t["p_playoffs"] + 1e-9

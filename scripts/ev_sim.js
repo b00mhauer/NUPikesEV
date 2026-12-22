@@ -71,6 +71,24 @@
   }
 
   /* ---- layer 3: the season, n times over ---- */
+  /* "In the money" is every finish that does not cost you a share, read off
+     the payout table rather than assumed to be the top two. This league plays
+     a third-place game in the final week and pays its winner the buy-in back
+     ($0, against -$200 for fourth), so a team knocked out of the title race
+     is still playing for real money -- hardcoding the top two showed one
+     semi-finalist at 3.2% when better than a third of his outcomes paid.
+     A place the table does not list is not counted. */
+  function inMoney(payout, pPlace) {
+    var total = 0;
+    for (var i = 0; i < pPlace.length; i++) {
+      var k = String(i + 1);
+      if (Object.prototype.hasOwnProperty.call(payout, k) && Number(payout[k]) >= 0) {
+        total += pPlace[i];
+      }
+    }
+    return total;
+  }
+
   function simulate(params, nSims, seed, freezeLive) {
     nSims = nSims || 15000;
     var normal = rng(seed || 20260101);
@@ -221,7 +239,7 @@
         team_id: t.team_id, abbrev: t.abbrev, owner: t.owner, name: t.name || "",
         is_us: !!t.is_us,
         ev_usd: ev, p_place: pPlace,
-        p_champ: pPlace[0], p_money: pPlace[0] + pPlace[1],
+        p_champ: pPlace[0], p_money: inMoney(payout, pPlace),
         p_playoffs: pPlace[0] + pPlace[1] + pPlace[2] + pPlace[3],
         p_shame: shameCount[i] / nSims,
         exp_wins: winSum[i] / nSims, exp_pf: pfSum[i] / nSims,
@@ -253,7 +271,7 @@
         for (var i = 0; i < 4; i++) ev += pl[i] * (payout[String(i + 1)] || 0);
         t.p_place = pl.concat(new Array(Math.max(0, T - 4)).fill(0));
         t.p_champ = pl[0];
-        t.p_money = pl[0] + pl[1];
+        t.p_money = inMoney(payout, t.p_place);
         t.p_playoffs = 1;
         t.ev_usd = ev;
       });

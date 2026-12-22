@@ -264,6 +264,13 @@ def simulate(params: dict, n_sims: int = 20000, seed: int = 20260101,
                     for p in range(1, T + 1)])
     ev = p_place @ usd
 
+    # "In the money" is every finish that does not cost a share, read off the
+    # payout vector rather than assumed to be the top two. The league plays a
+    # third-place game in the final week whose winner gets his buy-in back
+    # ($0, against -$200 for fourth), so a team out of the title race can
+    # still be playing for real money. Mirrors inMoney() in ev_sim.js.
+    paid = usd >= 0
+
     # --- what this week is worth -------------------------------------------
     # The same twenty thousand seasons already contain the answer: split them by
     # who won the week in front of us and average each side. No second run, and
@@ -283,7 +290,7 @@ def simulate(params: dict, n_sims: int = 20000, seed: int = 20260101,
                 "ev_usd": float(ev[i]),
                 "p_place": [float(x) for x in p_place[i]],
                 "p_champ": float(p_place[i, 0]),
-                "p_money": float(p_place[i, 0] + p_place[i, 1]),
+                "p_money": float(p_place[i, paid].sum()),
                 "p_playoffs": float(p_place[i, :4].sum()),
                 "p_shame": float(shame[i]),
                 "exp_wins": float(wins[:, i].mean()),
