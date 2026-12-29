@@ -339,7 +339,20 @@ def weeks(raw: dict, reg_season_weeks: int) -> list[dict]:
 
 
 def current_week(raw: dict) -> int:
-    return int(raw["schedule"].get("status", {}).get("currentMatchupPeriod") or 1)
+    """The NFL week in front of us, not ESPN's matchup period.
+
+    The two are the same number until the bracket, where a two-week semi-final
+    is a single matchup period: the final is period 16 and is played in NFL week
+    17. Reading the period as a week priced the title game off week 16's
+    projections and week 16's injuries, and had games_in_play watching last
+    week's kickoffs while the final was on the field.
+    """
+    status = raw["schedule"].get("status", {})
+    period = int(status.get("currentMatchupPeriod") or 1)
+    if period <= reg_season_weeks(raw):
+        return period
+    week = status.get("latestScoringPeriod") or raw["schedule"].get("scoringPeriodId")
+    return max(period, int(week or period))
 
 
 def reg_season_weeks(raw: dict) -> int:

@@ -380,3 +380,91 @@ def test_money_counts_every_place_that_does_not_cost_a_share(params):
         # and never less than the title odds, nor more than making the bracket
         assert t["p_money"] >= t["p_champ"] - 1e-9
         assert t["p_money"] <= t["p_playoffs"] + 1e-9
+
+
+# --------------------------------------------------------------------------
+# championship week
+# --------------------------------------------------------------------------
+def test_the_final_is_played_in_week_17_not_matchup_period_16():
+    """A two-week semi is one matchup period, so ESPN numbers the final 16."""
+    from evmodel import espn_live
+
+    def raw(period, scoring):
+        return {"schedule": {"status": {"currentMatchupPeriod": period,
+                                        "latestScoringPeriod": scoring},
+                             "settings": {"scheduleSettings": {"matchupPeriodCount": 14}}}}
+    assert espn_live.current_week(raw(9, 9)) == 9
+    # inside the season a stale scoring period must not move the week
+    assert espn_live.current_week(raw(9, 10)) == 9
+    assert espn_live.current_week(raw(15, 16)) == 16
+    assert espn_live.current_week(raw(16, 17)) == 17
+
+
+def title_week(home=(0.0, 100.0), away=(0.0, 100.0), hours=-24, winner="UNDECIDED"):
+    """Teams 12 and 11 won their semis; 9 and 10 lost. `home`/`away` are the
+    final's (points, live projection); `hours` is time since week 17 kicked off."""
+    p = make_params(finals=14, live_week=99)
+    p["current_week"] = 17
+    p["payout_usd"] = {"1": 1400, "2": 400, "3": 0,
+                       **{str(i): -200 for i in range(4, 13)}}
+    for t in p["teams"]:
+        t["lineup_now"] = [{"pro_team": 1, "proj": 100.0}]
+    now = 1_800_000_000_000
+
+    def side(tid, pts, proj=None):
+        return {"teamId": tid, "totalPoints": pts, "totalPointsLive": pts,
+                "totalProjectedPoints": 100.0,
+                "totalProjectedPointsLive": pts if proj is None else proj}
+    sched = {"schedule": [
+        {"matchupPeriodId": 15, "playoffTierType": "WINNERS_BRACKET", "winner": "AWAY",
+         "home": side(9, 165.8), "away": side(12, 224.0)},
+        {"matchupPeriodId": 15, "playoffTierType": "WINNERS_BRACKET", "winner": "AWAY",
+         "home": side(10, 153.5), "away": side(11, 165.2)},
+        {"matchupPeriodId": 16, "playoffTierType": "WINNERS_BRACKET", "winner": winner,
+         "home": side(11, *home), "away": side(12, *away)},
+        {"matchupPeriodId": 16, "playoffTierType": "WINNERS_CONSOLATION_LADDER",
+         "winner": "UNDECIDED", "home": side(9, 0.0, 100.0), "away": side(10, 0.0, 100.0)},
+        {"matchupPeriodId": 16, "playoffTierType": "LOSERS_CONSOLATION_LADDER",
+         "winner": "UNDECIDED", "home": side(1, 0.0, 100.0), "away": side(2, 0.0, 100.0)},
+    ]}
+    pro = {"settings": {"proTeams": [{"id": 1, "proGamesByScoringPeriod": {
+        "16": [{"date": now - 7 * 24 * 3600 * 1000}],
+        "17": [{"date": now - int(hours * 3600 * 1000)}]}}]}}
+    code = (f"const EV=require({str(EV_SIM_JS)!r});"
+            f"const p={json.dumps(p)};"
+            f"p.bracket=EV.buildBracket({json.dumps(sched)},{json.dumps(pro)},p,{now});"
+            "console.log(JSON.stringify(EV.simulate(p,500,1,false)));")
+    out = subprocess.run(["node", "-e", code], capture_output=True, text=True,
+                         cwd=REPO, check=True)
+    r = json.loads(out.stdout)
+    return r["bracket"], {t["team_id"]: t for t in r["teams"]}
+
+
+def test_championship_week_pairs_the_final_and_the_third_place_game():
+    b, t = title_week()
+    assert b["week"] == 17
+    assert {b["final"]["home"], b["final"]["away"]} == {11, 12}
+    assert {b["third"]["home"], b["third"]["away"]} == {9, 10}
+    assert b["final"]["state"] == b["third"]["state"] == "future"
+    # finalists are guaranteed the money; the other two play for the buy-in
+    for tid in (11, 12):
+        assert t[tid]["p_champ"] + t[tid]["p_place"][1] == pytest.approx(1)
+    assert t[9]["p_champ"] == t[10]["p_champ"] == 0
+    assert t[9]["p_money"] + t[10]["p_money"] == pytest.approx(1)
+    # the four of them split 1400 + 400 + 0 - 200, however it falls
+    assert sum(t[i]["ev_usd"] for i in (9, 10, 11, 12)) == pytest.approx(1600)
+
+
+def test_the_final_moves_with_the_score_and_settles_on_it():
+    before = title_week()[1][11]["p_champ"]
+    # kickoff alone moves nothing
+    assert title_week(hours=0.001)[1][11]["p_champ"] == pytest.approx(before, abs=0.01)
+    ahead = title_week(home=(70.0, 125.0), away=(40.0, 90.0), hours=1.5)
+    assert ahead[0]["final"]["state"] == "live"
+    assert ahead[1][11]["p_champ"] > before + 0.2
+    # everyone done, ESPN yet to call it: the points decide, not the projection
+    done = title_week(home=(98.0, 101.0), away=(99.0, 100.0), hours=5)
+    assert done[1][12]["p_champ"] == 1
+    # and a tie goes to whoever ESPN says won it
+    tie = title_week(home=(118.6, 118.6), away=(118.6, 118.6), hours=5, winner="HOME")
+    assert tie[0]["final"]["state"] == "final" and tie[1][11]["p_champ"] == 1

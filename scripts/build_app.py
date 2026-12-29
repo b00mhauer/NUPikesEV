@@ -115,6 +115,9 @@ section{margin-bottom:12px;}
 .mu .book .ml{color:var(--text-primary);}
 .book-note{padding:0 12px 10px;font-size:9px;color:var(--text-muted);text-align:center;}
 .mu .swingline b{color:var(--amber);}
+.mu .gname{grid-column:1/-1;text-align:center;font-size:var(--fs-small);color:var(--text-primary);
+  text-transform:uppercase;letter-spacing:.08em;}
+.mu .gname i{font-style:normal;color:var(--text-muted);text-transform:none;letter-spacing:0;}
 /* --- the crawl: every team as a quote, bottom of the screen --- */
 .ticker{position:fixed;left:0;right:0;bottom:0;height:34px;z-index:30;overflow:hidden;
   display:flex;align-items:center;background:var(--surface-2);
@@ -701,7 +704,10 @@ function pullLive(){
          tagged WINNERS_BRACKET. Without this the page sat on "week 14 ·
          pre-kick" all through the semi-finals. */
       params.bracket = EVSim.buildBracket(sched, pro, params, Date.now());
-      if(params.bracket) params.current_week = params.bracket.first;
+      if(params.bracket){
+        var stage = EVSim.bracketPlaces(params, params.bracket, false);
+        params.current_week = stage ? stage.week : params.bracket.first;
+      }
     });
 }
 
@@ -918,10 +924,17 @@ function paint(){
   var done = params.weeks.filter(function(w){ return w.state === "final"; }).length;
 
   var brk = result.bracket;
-  var brkLive = brk && brk.semis.some(function(g){ return g.state !== "final"; });
+  /* the bracket's games in front of us: the semis, then the final and the
+     third-place game once ESPN has paired them */
+  var champ = brk && brk.final;
+  var games = !brk ? [] : (champ ? [brk.final, brk.third].filter(Boolean) : brk.semis);
+  var brkOver = brk && games.every(function(g){ return g.state === "final"; });
+  var brkLive = brk && !brkOver && (!champ || games.some(function(g){ return g.state === "live"; }));
+  var brkWord = brkOver ? "final" : (brkLive ? "live" : "pre-kick");
   el("dot").className = "dot" + (busy ? " warn" : ((live || brkLive) ? " on" : ""));
   el("phase").textContent = busy ? "refreshing" :
-      (brk ? (brkLive ? "live · semifinals" : "semifinals · final")
+      (brk ? (champ ? "championship · " + brkWord
+                    : (brkLive ? "live · semifinals" : "semifinals · final"))
            : (live ? "live · week " + live.week
                    : "week " + params.current_week + " · pre-kick"));
   /* a refresh can finish inside a second, so "just now" is the only way a tap
@@ -1027,25 +1040,40 @@ function paint(){
     if (wp && mp && wp.previousElementSibling !== el("hero")) {
       mp.parentNode.insertBefore(wp, mp);
     }
-    var round = brk.semis[0].weeks;
-    el("wklabel").textContent = round > 1 ? "Semifinals" : "Final";
+    var round = games[0].weeks;
+    el("wklabel").textContent = champ ? "Championship" : "Semifinals";
     el("wknum").textContent = "";
-    el("wksub").textContent = brkLive ? "live" :
-      (brk.semis.every(function(g){ return g.state === "final"; }) ? "final" : "projected");
-    if (note) note.textContent = "NFL weeks " + params.bracket.first + "\u2013" +
-      (params.bracket.first + round - 1) + " added together \u00b7 fair odds, the two sides add to 100%";
-    el("week").innerHTML = brk.semis.map(function(g){
+    el("wksub").textContent = champ ? "week " + brk.week + " \u00b7 " + brkWord
+                                    : (brkOver ? "final" : "live");
+    if (note) note.textContent = (champ ? "NFL week " + brk.week + " only"
+      : "NFL weeks " + params.bracket.first + "\u2013" + (params.bracket.first + round - 1) +
+        " added together") + " \u00b7 fair odds, the two sides add to 100%";
+    /* what each place takes home, off the payout table: net of the buy-in, so
+       third's zero is his own share handed back */
+    var pay = function(place){ return Number((params.payout_usd || {})[String(place)]) || 0; };
+    var cash = function(n){ return "<b>$" + Math.round(n).toLocaleString() + "</b>"; };
+    var stake = function(g){
+      if (!champ) return "winner plays for the " + cash(pay(1));
+      if (g === brk.final) return "winner takes " + cash(pay(1)) + " \u00b7 loser gets " + cash(pay(2));
+      return "3rd gets the " + cash(pay(3) - pay(4)) + " buy-in back \u00b7 4th gets nothing";
+    };
+    el("week").innerHTML = games.map(function(g){
       var hw = g.p_home >= 0.5;
       var side = function(which, win){
-        return '<span class="' + (win ? "win" : "lose") + '">' +
-          esc(names[g[which]]) + " " + g[which + "_points"].toFixed(1) + "</span>" +
-          (g.state === "final" ? "" : "<small>proj " + g[which + "_proj"].toFixed(0) + "</small>");
+        var ahead = g.state === "future";      /* nothing scored: show the projection */
+        return '<span class="' + (win ? "win" : "lose") + '">' + esc(names[g[which]]) + " " +
+          g[which + (ahead ? "_proj" : "_points")].toFixed(1) + "</span>" +
+          (g.state === "final" ? "" : "<small>" + (ahead ? "projected"
+            : "proj " + g[which + "_proj"].toFixed(0)) + "</small>");
       };
-      return '<div class="m"><span class="side">' + side("away", !hw) + '</span>' +
+      return '<div class="m">' +
+        (champ ? '<span class="gname">' + (g === brk.final ? "The final"
+          : "Playoff plaque game <i>3rd vs 4th</i>") + '</span>' : "") +
+        '<span class="side">' + side("away", !hw) + '</span>' +
         '<span class="odds">' + (hw ? "" : "\u25c2 ") + pct(Math.max(g.p_home, 1-g.p_home), 0) +
           (hw ? " \u25b8" : "") + '</span>' +
         '<span class="side r">' + side("home", hw) + '</span>' +
-        '<span class="swingline">winner plays for the <b>$1,400</b></span></div>';
+        '<span class="swingline">' + stake(g) + '</span></div>';
     }).join("");
   } else {
 
@@ -2785,7 +2813,10 @@ setInterval(function(){          /* cycle the hero until someone claims a team *
 
 setInterval(function(){
   var live = params.weeks.filter(function(w){ return w.state === "live"; })[0];
-  if(live || Date.now() - new Date(lastOk).getTime() > 600000) refresh();
+  /* the bracket is not in params.weeks, so its games have to be asked for */
+  var b = result && result.bracket;
+  var title = b && [b.final, b.third].some(function(g){ return g && g.state === "live"; });
+  if(live || title || Date.now() - new Date(lastOk).getTime() > 600000) refresh();
 }, 60000);
 """
 

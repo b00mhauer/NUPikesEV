@@ -488,28 +488,87 @@
         team: team.teamId,
         points: points,
         proj: proj || points,
-        frac: projTotal > 0 ? unplayed / projTotal : 0
+        /* what ESPN expected before kickoff, for reading how far a team has
+           run ahead of or behind it */
+        pregame: Number(team.totalProjectedPoints) || 0,
+        frac: projTotal > 0 ? unplayed / projTotal : 0,
+        /* false when the bake carried no lineup, so `frac` says nothing */
+        known: projTotal > 0
       };
     }
 
-    var rounds = {};
+    var rounds = {}, consolation = {};
     (matchup.schedule || []).forEach(function (m) {
-      if (m.playoffTierType !== "WINNERS_BRACKET") return;
+      /* The third-place game is not in ESPN's WINNERS_BRACKET: the two semi
+         losers drop into WINNERS_CONSOLATION_LADDER. It pays the buy-in back,
+         so it is kept, on its own list. */
+      var tier = m.playoffTierType;
+      if (tier !== "WINNERS_BRACKET" && tier !== "WINNERS_CONSOLATION_LADDER") return;
       var mp = m.matchupPeriodId;
       if (mp <= period) return;
       /* round 1 is the two-week semi, so its second NFL week is the one that
-         is live once week 15 is done; use the latest period we have scores in */
-      var scoringWeek = params.current_week || period + 1;
+         is live once week 15 is done; use the latest period we have scores in.
+         The round after it is one NFL week, and not the one its period number
+         says: period 16 is played in week 17. */
+      var scoringWeek = mp === period + 1
+        ? (params.current_week || period + 1) : roundWeek(params, mp, period + 1);
       var h = side(m, "home", scoringWeek), a = side(m, "away", scoringWeek);
       if (!h || !a) return;
-      (rounds[mp] = rounds[mp] || []).push({
+      var into = tier === "WINNERS_BRACKET" ? rounds : consolation;
+      (into[mp] = into[mp] || []).push({
         home: h, away: a,
         done: (m.winner || "UNDECIDED") !== "UNDECIDED",
         winner: m.winner
       });
     });
     var ids = Object.keys(rounds).map(Number).sort(function (x, y) { return x - y; });
-    return ids.length ? { periods: ids, rounds: rounds, first: ids[0] } : null;
+    return ids.length ? { periods: ids, rounds: rounds, consolation: consolation,
+                          first: ids[0] } : null;
+  }
+
+  /* The NFL week a bracket round kicks off in: every earlier round's length on
+     top of where the bracket started. */
+  function roundWeek(params, periodId, first) {
+    var week = first;
+    for (var p = first; p < periodId; p++) week += roundWeeks(params, p, { first: first });
+    return week;
+  }
+
+  /* One game played in a single NFL week -- the final, or the third-place game.
+
+     Before kickoff each side is worth what the model says its roster is worth,
+     the same as any week that has not been played. From there it moves by
+     exactly what the games have changed: ESPN's live projection carries the
+     surprise so far, and the model's own opinion fades out with the share of
+     the lineup still to kick off. So nothing jumps at kickoff, and once the
+     last lineup is done the points on the board are the whole answer. */
+  function oneWeekOdds(params, post, byId, g, freeze) {
+    var s2 = params.sigma * params.sigma, mu = {}, sd = {}, frac = {};
+    ["home", "away"].forEach(function (which) {
+      var s = g[which], model = byId[s.team].prior_playoff + post[s.team].shift;
+      var f = s.known ? Math.min(1, Math.max(0, s.frac)) : (s.points ? 0.5 : 1);
+      if (g.done) f = 0;
+      frac[which] = f;
+      if (freeze) f = 1;
+      mu[which] = f >= 1 ? model
+        : f <= 0 ? s.points
+        : s.proj + (s.pregame ? f * (model - s.pregame) : 0);
+      sd[which] = Math.sqrt((s2 + post[s.team].var_) * f);
+    });
+    var sp = Math.sqrt(sd.home * sd.home + sd.away * sd.away);
+    var p = sp > 0 ? normalCdf((mu.home - mu.away) / sp)
+                   : (mu.home > mu.away ? 1 : (mu.home < mu.away ? 0 : 0.5));
+    /* ESPN's verdict outranks the arithmetic: a tie on points still has a
+       winner, and only ESPN knows which tiebreak gave it to him */
+    if (g.done && !freeze) p = g.winner === "HOME" ? 1 : (g.winner === "AWAY" ? 0 : p);
+    var started = frac.home < 1 || frac.away < 1 || g.home.points || g.away.points;
+    return {
+      state: g.done ? "final" : (started ? "live" : "future"),
+      home: g.home.team, away: g.away.team,
+      home_points: g.home.points, away_points: g.away.points,
+      home_proj: mu.home, away_proj: mu.away,
+      p_home: p, weeks: 1
+    };
   }
 
   /* Weeks of fresh football still owed to a team in a bracket round: the semi
@@ -574,8 +633,21 @@
     var semis = bracketOdds(params, bracket, bracket.first, freeze);
     if (semis.length !== 2) return null;
 
-    /* one more week of football decides both the final and the third-place game */
+    /* one more week of football decides both the final and the third-place game.
+       Once ESPN has posted the pairing, price the game itself -- its score and
+       who is left to play -- instead of a fresh draw from the two rosters. */
+    var last = bracket.periods[bracket.periods.length - 1];
+    var posted = last === bracket.first ? [] :
+      (bracket.rounds[last] || []).concat((bracket.consolation || {})[last] || [])
+        .map(function (g) { return oneWeekOdds(params, post, byId, g, freeze); });
+    function game(x, y) {
+      return posted.filter(function (g) {
+        return (g.home === x && g.away === y) || (g.home === y && g.away === x);
+      })[0] || null;
+    }
     function edge(x, y) {
+      var real = game(x, y);
+      if (real) return real.home === x ? real.p_home : 1 - real.p_home;
       var mx = byId[x].prior_playoff + post[x].shift;
       var my = byId[y].prior_playoff + post[y].shift;
       var sp = Math.sqrt(2 * s2 + post[x].var_ + post[y].var_);
@@ -604,7 +676,17 @@
     });
     var champ = {};
     Object.keys(places).forEach(function (id) { champ[id] = places[id][0]; });
-    return { champ: champ, places: places, semis: semis };
+    /* With both semis in the books there is one title game and one third-place
+       game, and those are the bracket now. */
+    var final = null, third = null;
+    if (semis.every(function (g) { return g.state === "final"; })) {
+      var won = semis.map(function (g) { return g.p_home >= 0.5 ? g.home : g.away; });
+      var lost = semis.map(function (g) { return g.p_home >= 0.5 ? g.away : g.home; });
+      final = game(won[0], won[1]);
+      third = game(lost[0], lost[1]);
+    }
+    return { champ: champ, places: places, semis: semis, final: final, third: third,
+             week: final ? roundWeek(params, last, bracket.first) : bracket.first };
   }
 
   return { simulate: simulate, posterior: posterior, buildWeeks: buildWeeks,
